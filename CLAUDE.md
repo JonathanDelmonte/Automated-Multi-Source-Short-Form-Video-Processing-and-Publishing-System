@@ -3367,6 +3367,13 @@ autor, que ainda nao chegou):
   processo e vira `TimeoutExpired`, como o `_run` de sempre. Um aviso que
   quebra nao derruba o render. O numero do corte vem do NOME do arquivo
   (`numero_do_corte`); sem ele, nao avisa.
+- **No prazo, morre a ARVORE no Windows e a leitura para** (6-dez-2026): o
+  `ffmpeg` do PATH pode ser um atalho que abre o de verdade como filho (o shim
+  do Chocolatey, no CI), e o `kill()` so derrubava o atalho -- o filho seguia
+  mandando linhas, e um prazo de 0,5 s virou 60 s, o video inteiro. Agora e
+  `taskkill /T` antes do `kill()` (`_matar_com_os_filhos`, o mesmo do
+  `app._derrubar_arvore_no_windows`) e o laco para de ler no prazo. No Linux,
+  nada de matar o grupo: ele e o do JOB, e levaria o `main.py` junto.
 - **O tempo estimado e a MEDIANA do fator de tempo real** (parede / duracao da
   fonte) dos ultimos 10 jobs DO MESMO TIPO -- a serie renderiza o video inteiro,
   e misturar erraria os dois --, vezes a duracao desta fonte. Mediana para que

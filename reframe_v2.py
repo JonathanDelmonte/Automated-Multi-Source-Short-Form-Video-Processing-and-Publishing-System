@@ -486,12 +486,17 @@ def _run_com_progresso(cmd, ao_avancar, prazo_s):
 
     def _matar():
         estourou.set()
-        proc.kill()
+        _matar_com_os_filhos(proc)
     vigia = threading.Timer(prazo_s, _matar)
     vigia.daemon = True
     vigia.start()
     try:
         for linha in iter(proc.stdout.readline, b""):
+            if estourou.is_set():
+                # Passou do prazo: o que chegar depois nao conta. Sem isto, um
+                # filho que sobreviveu ao kill seguia mandando linhas, e o
+                # render esperava o video inteiro para cair no prazo.
+                break
             n = progresso.ler_progresso_do_ffmpeg(linha.decode("ascii", "replace"))
             if n is not None:
                 try:
@@ -507,6 +512,28 @@ def _run_com_progresso(cmd, ao_avancar, prazo_s):
         raise subprocess.TimeoutExpired(cmd, prazo_s, stderr=stderr)
     if proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd, stderr=stderr)
+
+
+def _matar_com_os_filhos(proc):
+    """O `kill()` derruba so o processo que abrimos. No Windows o `ffmpeg` do
+    PATH pode ser um atalho que abre o de verdade como filho -- o shim do
+    Chocolatey, no CI --, e o de verdade seguia vivo, segurando os canos ate o
+    fim do video (medido: 60 s para um prazo de 0,5 s). O `taskkill /T` segue a
+    arvore pelo pai, por isso vem ANTES do `kill()`, como no
+    `app._derrubar_arvore_no_windows`. No Linux o ffmpeg nao abre filhos, e o
+    grupo de processos e o do job: matar o grupo derrubaria o `main.py`."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 def numero_do_corte(caminho):

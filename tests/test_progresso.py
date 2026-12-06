@@ -227,6 +227,33 @@ def test_o_ffmpeg_que_passa_do_prazo_e_morto(ffmpeg, reframe_v2):
     assert time.monotonic() - inicio < 20
 
 
+@pytest.mark.skipif(os.name == "nt", reason="o atalho aqui e um script de shell; no "
+                    "Windows o teste de cima ja roda por um (o shim do Chocolatey)")
+def test_o_prazo_vale_mesmo_com_um_atalho_que_abre_o_ffmpeg(ffmpeg, reframe_v2, tmp_path):
+    """No CI do Windows o `ffmpeg` do PATH e o shim do Chocolatey, que abre o de
+    verdade como FILHO: matar so o shim deixava o filho vivo, segurando os
+    canos, e o prazo de 0,5 s virava o video inteiro (60 s, 6-dez-2026). Aqui o
+    atalho e um script que faz o mesmo, e o filho nao morre com ele -- o que
+    segura o tempo e parar de ler no prazo."""
+    real = shutil.which(ffmpeg)
+    neto = tmp_path / "neto.pid"
+    atalho = tmp_path / "ffmpeg-atalho"
+    atalho.write_text(f'#!/bin/sh\n"{real}" "$@" &\necho $! > "{neto}"\nwait\n')
+    atalho.chmod(0o755)
+    inicio = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            reframe_v2._run_com_progresso(
+                [str(atalho), "-re", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=30",
+                 "-t", "60", "-f", "null", "-"], lambda n: None, prazo_s=0.5)
+        assert time.monotonic() - inicio < 20
+    finally:
+        try:
+            os.kill(int(neto.read_text()), 9)
+        except (OSError, ValueError):
+            pass
+
+
 def test_um_aviso_que_quebra_nao_derruba_o_render(ffmpeg, reframe_v2):
     def _quebra(n):
         raise RuntimeError("o painel nao importa aqui")

@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, Copy, Download,
 import ResultCard from '../components/ResultCard';
 import VideoLongo from '../components/longo/VideoLongo';
 import ProcessingAnimation from '../components/ProcessingAnimation';
+import CarregamentoDosCortes from '../components/CarregamentoDosCortes';
 import ClipEditor from '../components/ClipEditor';
 import ReframeEditor from '../components/ReframeEditor';
 import MoverParaCanal from '../components/MoverParaCanal';
@@ -52,6 +53,15 @@ const textoDaLinha = (linha) => (typeof linha === 'string' ? linha : linha.texto
 const horaDaLinha = (linha) =>
   (typeof linha === 'string' || !linha.t ? '' : new Date(linha.t * 1000).toLocaleTimeString());
 
+// O carregamento com número (7.2): cada corte e o tempo estimado. Motor de
+// antes da 7.2 não manda nada disto, e a tela fica só com a barra dos estágios.
+const carregamentoDoStatus = (data) => ({
+  cortes: Array.isArray(data?.cortes) ? data.cortes : [],
+  previsao: data?.previsao || null,
+  semPrevisao: data?.sem_previsao || null,
+});
+const SEM_CARREGAMENTO = { cortes: [], previsao: null, semPrevisao: null };
+
 const formatRetention = (seconds) => {
   if (seconds >= 86400) return `${Math.round(seconds / 86400)} dia${seconds >= 172800 ? 's' : ''}`;
   if (seconds >= 3600) return `${Math.round(seconds / 3600)} hora${seconds >= 7200 ? 's' : ''}`;
@@ -76,6 +86,7 @@ export default function Projeto({ jobId }) {
   // Progresso vem do backend por estagio, nao por porcentagem: o pipeline sabe
   // onde esta, nao quanto falta dentro do estagio. Ver `_stage_view` no app.py.
   const [stage, setStage] = useState(null);
+  const [carregamento, setCarregamento] = useState(SEM_CARREGAMENTO);
   const [canalId, setCanalId] = useState(null);
   // A série em partes (7.6), quando o projeto é uma: nome, partes, as que
   // faltaram. Vem do `/api/status`; motor anterior não manda.
@@ -134,6 +145,7 @@ export default function Projeto({ jobId }) {
     setStage(data.stage_index
       ? { label: data.stage_label, index: data.stage_index, total: data.stage_total }
       : null);
+    setCarregamento(carregamentoDoStatus(data));
   }, []);
 
   // Abrir: um pedido ao motor. Um job ainda rodando volta para 'processing', e
@@ -169,6 +181,7 @@ export default function Projeto({ jobId }) {
         if (data.stage_index) {
           setStage({ label: data.stage_label, index: data.stage_index, total: data.stage_total });
         }
+        setCarregamento(carregamentoDoStatus(data));
         if (data.status === 'cancelled') {
           // Desfecho proprio, nao erro: quem clicou em cancelar nao deve ver
           // a tela vermelha de falha.
@@ -228,6 +241,7 @@ export default function Projeto({ jobId }) {
       return;
     }
     setStage(null);
+    setCarregamento(SEM_CARREGAMENTO);
     setStatus('processing');
   }, [jobId, compilacao]);
 
@@ -303,6 +317,10 @@ export default function Projeto({ jobId }) {
             uppercase: options.uppercase || false,
             // Chain from the clip's current server file (its video_url basename).
             input_filename: (clips[i].video_url || '').split('/').pop(),
+            // O template escolhido manda no estilo inteiro também no "aplicar a
+            // todos" (faltava aqui desde o bloco 2.2), e os emojis (7.2) idem.
+            template: options.template || null,
+            emojis: typeof options.emojis === 'boolean' ? options.emojis : undefined,
           }),
         });
         if (!res.ok) errors++;
@@ -511,6 +529,14 @@ export default function Projeto({ jobId }) {
                   style={stage ? { width: `${(stage.index / stage.total) * 100}%` } : undefined}
                 />
               </div>
+              {!criacao && !compilacao && (
+                <CarregamentoDosCortes
+                  cortes={carregamento.cortes}
+                  previsao={carregamento.previsao}
+                  semPrevisao={carregamento.semPrevisao}
+                  serie={Boolean(serie)}
+                />
+              )}
             </div>
           )}
 

@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from fractions import Fraction
 
@@ -31,6 +32,7 @@ import punch_in
 import screencast_layout
 import job_metrics
 import layout_ranges
+import progresso
 import split_layout
 from ffmpeg_utils import (video_encode_args, escape_filter_value, QUALITY_FAST,
                           METADATA_SCRUB, fundo_desfocado)
@@ -455,13 +457,63 @@ _SUB_TRAJETORIA = "06_reenquadra/3_trajetoria"
 _SUB_FFMPEG = "06_reenquadra/4_ffmpeg"
 
 
-def _run(cmd):
+def _run(cmd, ao_avancar=None):
     # Todo ffmpeg do reenquadramento passa por aqui -- um por trecho de cena e
     # o concat final --, entao medir aqui cobre o render inteiro sem reindentar
     # o laco dos segmentos.
     with job_metrics.substage(_SUB_FFMPEG):
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.PIPE, timeout=1800)
+        if ao_avancar is None:
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, timeout=1800)
+        else:
+            _run_com_progresso(cmd, ao_avancar, prazo_s=1800)
+
+
+def _run_com_progresso(cmd, ao_avancar, prazo_s):
+    """O mesmo ffmpeg, lendo o `-progress` no caminho: cada `frame=N` vai para
+    `ao_avancar` (a porcentagem do corte no painel, 7.2).
+
+    Os mesmos contratos do `subprocess.run` de antes, que o render numa passada
+    usa para cair no render por trecho: `CalledProcessError` com o stderr do
+    ffmpeg quando ele falha, e o processo morto no prazo. O stderr e lido numa
+    thread: com os dois canos cheios e so um sendo lido, o ffmpeg travaria."""
+    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    erros = []
+    leitor = threading.Thread(target=lambda: erros.append(proc.stderr.read()), daemon=True)
+    leitor.start()
+    estourou = threading.Event()
+
+    def _matar():
+        estourou.set()
+        proc.kill()
+    vigia = threading.Timer(prazo_s, _matar)
+    vigia.daemon = True
+    vigia.start()
+    try:
+        for linha in iter(proc.stdout.readline, b""):
+            n = progresso.ler_progresso_do_ffmpeg(linha.decode("ascii", "replace"))
+            if n is not None:
+                try:
+                    ao_avancar(n)
+                except Exception:
+                    pass        # o aviso e enfeite: nunca derruba o render
+        proc.wait()
+    finally:
+        vigia.cancel()
+        leitor.join(10)
+    stderr = b"".join(e for e in erros if e)
+    if estourou.is_set():
+        raise subprocess.TimeoutExpired(cmd, prazo_s, stderr=stderr)
+    if proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, stderr=stderr)
+
+
+def numero_do_corte(caminho):
+    """3 para `..._clip_3.mp4`, ou None: e por ele que o painel sabe de qual
+    corte e cada aviso de quadros."""
+    m = re.search(r"_clip_(\d+)\.mp4$", os.path.basename(str(caminho)))
+    return int(m.group(1)) if m else None
 
 
 # Um argumento de linha de comando no Linux tem teto de 128 KiB
@@ -479,7 +531,7 @@ _TETO_DO_GRAFO = 100_000
 _RAMOS_POR_PASSADA = 40
 
 
-def _passada(input_video, saida, ranges, graphs, taxa, com_audio):
+def _passada(input_video, saida, ranges, graphs, taxa, com_audio, ao_avancar=None):
     grafo = grafo_numa_passada(ranges, graphs, taxa)
     if len(grafo) > _TETO_DO_GRAFO:
         raise ValueError(f"grafo de {len(grafo)} bytes para {len(ranges)} trechos")
@@ -496,7 +548,7 @@ def _passada(input_video, saida, ranges, graphs, taxa, com_audio):
         # +faststart: o <video> do painel comeca a tocar antes de baixar tudo.
         "-movflags", "+faststart",
         saida,
-    ])
+    ], ao_avancar=ao_avancar)
 
 
 def _render_numa_passada(input_video, final_output_video, ranges, graphs, fps,
@@ -509,15 +561,26 @@ def _render_numa_passada(input_video, final_output_video, ranges, graphs, fps,
     em troca de continuar exato.
     """
     taxa = taxa_racional(fps)
+    # Os quadros prontos deste corte, para a porcentagem no painel (7.2). So com
+    # o aviso ligado e com o numero do corte no nome do arquivo.
+    numero = numero_do_corte(final_output_video) if progresso.ligado() else None
+    total = sum(fim - inicio for inicio, fim, _ in ranges)
+
+    def _aviso(base):
+        return progresso.Quadros(numero, total, base=base) if numero and total else None
     if len(ranges) <= _RAMOS_POR_PASSADA:
         _passada(input_video, final_output_video, ranges, graphs, taxa,
-                 com_audio=True)
+                 com_audio=True, ao_avancar=_aviso(0))
         return
     lotes = []
+    feitos = 0
     for i in range(0, len(ranges), _RAMOS_POR_PASSADA):
         lote = os.path.join(workdir, f"lote_{i // _RAMOS_POR_PASSADA:03d}.mp4")
-        _passada(input_video, lote, ranges[i:i + _RAMOS_POR_PASSADA],
-                 graphs[i:i + _RAMOS_POR_PASSADA], taxa, com_audio=False)
+        do_lote = ranges[i:i + _RAMOS_POR_PASSADA]
+        _passada(input_video, lote, do_lote,
+                 graphs[i:i + _RAMOS_POR_PASSADA], taxa, com_audio=False,
+                 ao_avancar=_aviso(feitos))
+        feitos += sum(fim - inicio for inicio, fim, _ in do_lote)
         lotes.append(lote)
     _juntar(lotes, input_video, final_output_video, workdir)
 

@@ -24,6 +24,9 @@ import timings_report
 import calibracao
 import analises
 import series
+import silencios
+import progresso
+import emojis
 import playlists_youtube
 import estilos
 import midia_ia
@@ -675,13 +678,16 @@ def _reapply_captions(job_id, clip_index, video_path):
         # start..end window is wrong for it — caption against the clip-relative
         # remapped transcript instead (same trick /api/subtitle uses).
         recipe_segments = (clip.get('recipe') or {}).get('segments')
+        # Os emojis (7.2) voltam se o corte os tinha: o metadata so guarda que
+        # tinha, e eles sao recalculados no tempo do arquivo novo.
+        com_emojis = bool(clip.get('emojis'))
         if recipe_segments:
             v_transcript = recut.virtual_transcript(transcript, recipe_segments)
             return _main.auto_caption_clip(
                 video_path, v_transcript, 0.0,
-                recut.total_duration(recipe_segments))
+                recut.total_duration(recipe_segments), emojis=com_emojis)
         return _main.auto_caption_clip(video_path, transcript,
-                                       clip['start'], clip['end'])
+                                       clip['start'], clip['end'], emojis=com_emojis)
     except Exception as e:
         print(f"⚠️  Could not re-apply captions to {video_path}: {e}")
         return None
@@ -2335,6 +2341,18 @@ def enqueue_output(out, job_id):
                 # Internal marker: a clip finished its whole chain and this is
                 # the file to serve for it. Consumed here like PROXY_BYTES so it
                 # never reaches the user's log.
+                # Marcadores do carregamento (7.2): a duracao da fonte, a etapa
+                # de cada corte e os quadros do enquadramento. Consumidos aqui
+                # como o CLIP_READY; um marcador estragado tambem nao chega ao
+                # log -- ele so atrapalharia quem le.
+                evento = progresso.ler(decoded_line)
+                if evento is not None:
+                    job = jobs.get(job_id)
+                    if job is not None and evento[0] == "fonte":
+                        job['fonte_s'], job['serie_job'] = evento[1], evento[2]
+                    elif job is not None and evento[0] in ("fase", "quadros"):
+                        progresso.aplicar(job.setdefault('cortes_progresso', {}), evento)
+                    continue
                 if decoded_line.startswith("CLIP_READY "):
                     try:
                         _, index, filename = decoded_line.split(" ", 2)
@@ -2395,6 +2413,15 @@ async def run_job(job_id, job_data):
     # o job retomado depois de um restart e o que esperava vaga na fila.
     await asyncio.to_thread(asr_residente.garantir, "video")
     print(f"🎬 [run_job] Executing command for {job_id}: {' '.join(cmd)}")
+    # O carregamento com numero (7.2): o `main.py` so fala dos quadros e das
+    # etapas de cada corte com a variavel ligada, e o relogio do tempo estimado
+    # comeca aqui -- e o mesmo ponto em que o `job_metrics` do subprocesso
+    # comeca a contar a parede que a estimativa usa. Um job retomado recomeca
+    # a conta, como recomeca o trabalho.
+    env = {**env, progresso.VARIAVEL: "1"}
+    jobs[job_id]['inicio_processamento'] = time.time()
+    for chave in ('cortes_progresso', 'fonte_s', 'serie_job', 'previsao', 'medidos'):
+        jobs[job_id].pop(chave, None)
     
     try:
         process = subprocess.Popen(
@@ -2643,6 +2670,16 @@ async def get_config():
         # Este motor tem a frota de aparelhos (7.9). Um motor anterior responde
         # 404 no `/api/frota`, e a pagina diz para atualizar.
         "frota": True,
+        # O que este motor sabe fazer na qualidade do corte (7.2). Um motor
+        # anterior IGNORA os campos novos do `/api/process` -- o video sairia
+        # com os silencios, sem erro nenhum --, entao o painel so oferece o que
+        # esta aqui.
+        "qualidade": {"silencios": True, "modelo": True,
+                      "estilos": list(template_doc.PRESETS_DE_LEGENDA),
+                      # O `/api/status` traz `cortes` e `previsao`.
+                      "progresso": True,
+                      # `emojis` no `/api/process` e no `/api/subtitle`.
+                      "emojis": True},
     }
 
 
@@ -2895,7 +2932,8 @@ ENV_DO_JOB = frozenset(
     | {v for extras in LAYOUT_IMPLIES.values() for v in extras}
     | {"AUTO_LAYOUT", "AUTO_HOOK", "AUTO_HOOK_STYLE", "AUTO_CAPTIONS",
        "CLIP_TARGET_MIN", "CLIP_TARGET_MAX", "CLIP_MIN_SECONDS", "CLIP_MAX_SECONDS",
-       template_doc.VARIAVEL_DO_JOB})
+       template_doc.VARIAVEL_DO_JOB, silencios.VARIAVEL_DO_JOB,
+       llm_cascade.VARIAVEL_DO_PRIMEIRO, emojis.VARIAVEL_DO_JOB})
 
 
 def env_do_job(env: dict) -> dict:
@@ -3079,6 +3117,10 @@ async def process_endpoint(
     origem: Optional[str] = Form(None),
     template_id: Optional[str] = Form(None),
     serie: Optional[str] = Form(None),
+    remover_silencios: Optional[str] = Form(None),
+    estilo_legenda: Optional[str] = Form(None),
+    modelo_ia: Optional[str] = Form(None),
+    emojis_na_legenda: Optional[str] = Form(None, alias="emojis"),
 ):
     api_key = await resolve_gemini(request)
     text_llm_ok = (llm_backend.active() or llm_cascade.has_text_provider()) and not BILLING_ENABLED
@@ -3112,6 +3154,10 @@ async def process_endpoint(
         origem = body.get("origem")
         template_id = body.get("template_id")
         serie = body.get("serie")
+        remover_silencios = body.get("remover_silencios")
+        estilo_legenda = body.get("estilo_legenda")
+        modelo_ia = body.get("modelo_ia")
+        emojis_na_legenda = body.get("emojis")
 
     # Serie em partes (7.6): nada vazio ou "false" pede serie.
     if serie is False or (isinstance(serie, str)
@@ -3361,18 +3407,50 @@ async def process_endpoint(
     # captions=false: the source already carries burned-in subtitles (or the
     # caller adds its own later), so skip the free auto-caption pass instead
     # of stacking a second layer. Absent → the deployment default (on).
+    # Remover silencios (7.2): as pausas longas entre falas encolhem
+    # (`silencios.py`). Desligado de padrao; o template da receita tambem liga.
+    if remover_silencios is True or str(remover_silencios).strip().lower() in ("1", "true", "yes"):
+        env[silencios.VARIAVEL_DO_JOB] = "1"
+        print(f"[silencios] job={job_id} remover silencios")
+    # Emojis sugeridos na legenda (7.2): `emojis.py`. Desligado de padrao.
+    if emojis_na_legenda is True or str(emojis_na_legenda).strip().lower() in ("1", "true", "yes"):
+        env[emojis.VARIAVEL_DO_JOB] = "1"
+        print(f"[emojis] job={job_id} emojis na legenda")
+
     if captions is not None and str(captions).lower() in ("0", "false", "no"):
         env["AUTO_CAPTIONS"] = "0"
         print(f"[captions] job={job_id} auto-captions off")
 
+    # O modelo de IA escolhido na criacao (7.2): vai na frente da cascata so
+    # neste job, e os outros continuam de reserva (`llm_cascade.cascade`).
+    if isinstance(modelo_ia, str) and modelo_ia.strip().lower() not in ("", "auto"):
+        if not llm_cascade.id_conhecido(modelo_ia):
+            shutil.rmtree(job_output_dir, ignore_errors=True)
+            raise HTTPException(status_code=400, detail="Modelo de IA desconhecido")
+        env[llm_cascade.VARIAVEL_DO_PRIMEIRO] = modelo_ia.strip().lower()
+        print(f"[modelo] job={job_id} {modelo_ia.strip().lower()} na frente da cascata")
+
+    # O estilo de legenda escolhido na criacao (7.2): um dos presets, sem
+    # precisar salvar um template. Com um template junto, troca so a legenda
+    # dele -- o resto do documento (a area segura, os cortes) continua valendo.
+    if estilo_legenda in ("", None):
+        estilo_legenda = None
+    elif estilo_legenda not in template_doc.PRESETS_DE_LEGENDA:
+        shutil.rmtree(job_output_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail="Estilo de legenda desconhecido")
+
     # O template de legenda (etapa 7.5): a receita do canal escolhe o estilo, e
     # a legenda que o pipeline ja queima sai nele. O documento vai para a pasta
     # do job -- o `main.py` e outro processo, e nao tem o banco.
-    if template_id:
-        spec = await _spec_do_template(str(template_id))
-        if spec is None:
-            shutil.rmtree(job_output_dir, ignore_errors=True)
-            raise HTTPException(status_code=400, detail="Template nao encontrado")
+    if template_id or estilo_legenda:
+        spec = {}
+        if template_id:
+            spec = await _spec_do_template(str(template_id))
+            if spec is None:
+                shutil.rmtree(job_output_dir, ignore_errors=True)
+                raise HTTPException(status_code=400, detail="Template nao encontrado")
+        if estilo_legenda:
+            spec = {**spec, "captions": {"preset": estilo_legenda}}
         caminho_do_template = os.path.join(job_output_dir, template_doc.ARQUIVO_DO_JOB)
         with open(caminho_do_template, "w", encoding="utf-8") as f:
             json.dump(spec, f, ensure_ascii=False)
@@ -4026,8 +4104,73 @@ async def get_status(job_id: str, request: Request):
         # onde parou" quando ele falha.
         "criacao": _criacao_do_projeto(job_id, com_titulo=True),
         "compilacao": _compilacao_do_projeto(job_id),
+        # O carregamento (7.2): a etapa de cada corte, com a porcentagem do
+        # enquadramento quando ha quadros medidos, e o tempo estimado pela
+        # mediana desta maquina. So enquanto o job roda.
+        **(await _carregamento(job_id, job)),
         **_stage_view(job),
     }
+
+
+async def _carregamento(job_id: str, job: dict) -> dict:
+    """`cortes` e `previsao` do `/api/status`. Fora do processamento, vazio.
+
+    A previsao e calculada UMA vez por job, quando a duracao da fonte chega: o
+    painel pergunta a cada poucos segundos, e ler o historico inteiro a cada
+    pergunta seria trabalho para dar o mesmo numero. O que muda a cada pergunta
+    e so o restante, que e conta de relogio.
+    """
+    if job.get('status') != 'processing':
+        return {"cortes": [], "previsao": None, "sem_previsao": None}
+    cortes = progresso.vista(job.get('cortes_progresso') or {},
+                             (job.get('ready_files') or {}).keys())
+    if job.get('fonte_s') and 'previsao' not in job:
+        job['previsao'], job['medidos'] = await _prever_o_job(
+            job_id, job['fonte_s'], bool(job.get('serie_job')))
+    inicio = job.get('inicio_processamento')
+    decorrido = time.time() - inicio if inicio else 0.0
+    # Sem estimativa, o motivo: a duracao da fonte ainda nao chegou (o painel
+    # espera calado), ou esta maquina ainda nao tem jobs medidos que bastem (o
+    # painel diz quantos faltam). Um historico que nao deu para ler fica sem
+    # motivo nenhum: dizer "0 medidos" ali seria afirmar o que ninguem leu.
+    sem_previsao = None
+    if job.get('previsao') is None:
+        if not job.get('fonte_s'):
+            sem_previsao = {"motivo": "fonte"}
+        elif job.get('medidos') is not None:
+            sem_previsao = {"motivo": "historico", "minimo": progresso.MINIMO_DE_JOBS,
+                            "medidos": job['medidos']}
+    return {"cortes": cortes,
+            "previsao": progresso.restante(job.get('previsao'), decorrido),
+            "sem_previsao": sem_previsao}
+
+
+async def _prever_o_job(job_id: str, fonte_s: float, serie: bool) -> tuple:
+    """`(previsao, medidos)`: quanto este job deve levar, pelos jobs medidos
+    deste tenant (os mesmos do `/api/tempo`, sem repetir o job que esta no banco
+    e no disco), e quantos jobs do mesmo tipo havia para isso. Falha aberto:
+    sem historico legivel e `(None, None)`, e o painel nao mostra numero
+    nenhum."""
+    try:
+        try:
+            do_banco = await _timings_do_banco()
+        except Exception:
+            do_banco = []
+        vistos = {job_id}
+        recentes = []
+        for jid, dados in do_banco:
+            if jid not in vistos:
+                vistos.add(jid)
+                recentes.append(dados)
+        for _mtime, jid, dados in await asyncio.to_thread(_timings_do_disco):
+            if jid not in vistos:
+                vistos.add(jid)
+                recentes.append(dados)
+        return (progresso.previsao(recentes, fonte_s, serie=serie),
+                progresso.medidos(recentes, serie=serie))
+    except Exception as e:
+        print(f"⚠️  Tempo estimado do job {job_id}: {e}")
+        return None, None
 
 
 def _serie_com_faltas(job_id: str, job: dict) -> Optional[dict]:
@@ -4960,6 +5103,9 @@ class SubtitleRequest(BaseModel):
     # entregavel, e trocar o `video_url` do clipe por um trecho de 3s seria
     # perder o clipe de vista.
     preview_seconds: Optional[float] = None
+    # Os emojis sugeridos (7.2) por cima da legenda. None mantem o que o corte
+    # ja tinha (ou o que o template diz); um site anterior nunca manda o campo.
+    emojis: Optional[bool] = None
 
 
 @app.get("/api/clip/{job_id}/{clip_index}/transcript")
@@ -5976,6 +6122,16 @@ async def add_subtitles(req: SubtitleRequest, request: Request):
         srt_filename = f"subs_{req.clip_index}_{generation_id}.ass"
         srt_path = os.path.join(output_dir, srt_filename)
 
+    # Emojis sugeridos (7.2): o pedido manda; sem ele, o template; sem os dois,
+    # o que o corte ja tinha -- trocar a cor da legenda nao tira os emojis.
+    if req.emojis is not None:
+        usar_emojis = bool(req.emojis)
+    elif req.template is not None and isinstance(
+            (req.template.get("captions") or {}).get("emojis"), bool):
+        usar_emojis = req.template["captions"]["emojis"]
+    else:
+        usar_emojis = bool(clip_data.get('emojis'))
+
     # Preview do §5: "antes de queimar minutos de GPU, renderize so o primeiro
     # trecho com o template aplicado". Corta a ENTRADA, nao a legenda: o ASS
     # cobre o clipe inteiro e os eventos alem do corte simplesmente nunca
@@ -6035,6 +6191,19 @@ async def add_subtitles(req: SubtitleRequest, request: Request):
         if not success:
              raise HTTPException(status_code=400, detail="No words found for this clip range.")
 
+        # Os emojis, no tempo e na geometria DESTA legenda. Uma dublagem foi
+        # transcrita agora, e a transcricao guardada nao e a dela: sem emojis.
+        sobreposicoes, temporaria = [], None
+        if usar_emojis and not is_dubbed:
+            estilo_emojis = dict(karaoke_opts)
+            if not is_karaoke:
+                # A SRT queima um alinhamento so, com os blocos padrao dela.
+                estilo_emojis.pop("split_ranges", None)
+                estilo_emojis.update(max_chars=20, max_duration=2.0)
+            sobreposicoes, temporaria = await asyncio.get_event_loop().run_in_executor(
+                None, lambda: emojis.montar(input_path, sub_transcript, sub_start, sub_end,
+                                            estilo_emojis, output_dir))
+
         # 2. Burn Subtitles
         # Run in thread pool
         def run_burn():
@@ -6042,10 +6211,15 @@ async def add_subtitles(req: SubtitleRequest, request: Request):
                            alignment=req.position, fontsize=req.font_size,
                            font_name=req.font_name, font_color=req.font_color,
                            border_color=req.border_color, border_width=req.border_width,
-                           bg_color=req.bg_color, bg_opacity=req.bg_opacity)
+                           bg_color=req.bg_color, bg_opacity=req.bg_opacity,
+                           sobreposicoes=sobreposicoes)
         
         loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, run_burn)
+        try:
+            await loop.run_in_executor(None, run_burn)
+        finally:
+            if temporaria:
+                shutil.rmtree(temporaria, ignore_errors=True)
         
     except Exception as e:
         print(f"❌ Subtitle Error: {e}")
@@ -6072,11 +6246,15 @@ async def add_subtitles(req: SubtitleRequest, request: Request):
     mem_clip = _clip_em_memoria(job, req.clip_index)
     if mem_clip is not None:
         mem_clip['video_url'] = f"/videos/{req.job_id}/{output_filename}"
+        mem_clip['emojis'] = usar_emojis
     
     # Update Metadata on Disk (Persistence)
     try:
         if req.clip_index < len(clips):
             clips[req.clip_index]['video_url'] = f"/videos/{req.job_id}/{output_filename}"
+            # Os emojis ficam como esta legenda os deixou (7.2): o gancho e o
+            # editor requeimam a legenda lendo daqui.
+            clips[req.clip_index]['emojis'] = usar_emojis
             # Update the main data structure
             data['shorts'] = clips
             
@@ -7260,6 +7438,10 @@ def _pedido_de_corte(spec: dict, canal_id: str, origem: dict) -> dict:
     }
     if edicao.get("template_id"):
         corpo["template_id"] = edicao["template_id"]
+    if edicao.get("remover_silencios"):
+        corpo["remover_silencios"] = True
+    if edicao.get("emojis"):
+        corpo["emojis"] = True
     return corpo
 
 

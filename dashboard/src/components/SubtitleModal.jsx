@@ -66,8 +66,15 @@ const swatchClass = (selected) =>
         ? 'ring-2 ring-[color:var(--color-accent)] ring-offset-2 ring-offset-[color:var(--color-paper-2)]'
         : 'ring-1 ring-[color:var(--color-rule-2)] hover:ring-[color:var(--color-accent)]'}`;
 
-export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll, onRemove, isProcessing, videoUrl, jobId, clipIndex, existingHook, bulkCount = 0, bulkProgress }) {
+export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll, onRemove, isProcessing, videoUrl, jobId, clipIndex, existingHook, bulkCount = 0, bulkProgress, emojisNoMotor = false, emojisDoCorte = false }) {
     const [position, setPosition] = useState('bottom');
+    // Os emojis sugeridos (7.2): começa como o corte está, e a escolha vale para
+    // a queima deste clipe (e de todos, no "aplicar a todos"). Só aparece com um
+    // motor que os faz.
+    const [comEmojis, setComEmojis] = useState(Boolean(emojisDoCorte));
+    useEffect(() => {
+        if (isOpen) setComEmojis(Boolean(emojisDoCorte));
+    }, [isOpen, emojisDoCorte]);
     const [fontSize] = useState(24);
     const [fontName, setFontName] = useState('Verdana');
     const [fontColor, setFontColor] = useState('#FFFFFF');
@@ -124,6 +131,7 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                     clip_index: clipIndex,
                     preview_seconds: 3,
                     template: templateEscolhido ? templateEscolhido.spec : undefined,
+                    emojis: emojisNoMotor ? comEmojis : undefined,
                     style: 'karaoke', effect, base_opacity: baseOpacity,
                     uppercase, highlight_color: highlightColor,
                     font_name: fontName, font_color: fontColor,
@@ -327,6 +335,23 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                 {/* Right: Controls */}
                 <div className="w-full md:w-80 flex flex-col">
                     <div className="space-y-5 flex-1 overflow-y-auto custom-scrollbar pr-1">
+                        {emojisNoMotor && (
+                            <label className="flex items-start gap-2.5 text-sm text-ink2 cursor-pointer select-none" data-emojis-do-corte>
+                                <input
+                                    type="checkbox"
+                                    checked={comEmojis}
+                                    onChange={(e) => setComEmojis(e.target.checked)}
+                                    className="mt-0.5 w-4 h-4 shrink-0 accent-[var(--color-accent)] cursor-pointer"
+                                />
+                                <span className="min-w-0">
+                                    emojis na legenda
+                                    <span className="block text-[11px] text-muted leading-snug">
+                                        Coloridos, sobre as palavras que eles ilustram. A prévia ao lado não os mostra; a prévia 3s e o clipe, sim.
+                                    </span>
+                                </span>
+                            </label>
+                        )}
+
                         {/* Template salvo (Fase 2, bloco 2.3).
 
                             Fica ACIMA dos presets de propósito: quando há um
@@ -606,6 +631,9 @@ export default function SubtitleModal({ isOpen, onClose, onGenerate, onApplyAll,
                                 // Quando ha template escolhido, ele manda: o
                                 // servidor ignora os campos soltos acima.
                                 template: templateEscolhido ? templateEscolhido.spec : null,
+                                // Sem a marca do motor, nada: ele usa o que o
+                                // corte ja tinha.
+                                emojis: emojisNoMotor ? comEmojis : undefined,
                             };
                             const bulkRunning = bulkProgress?.running;
                             return (

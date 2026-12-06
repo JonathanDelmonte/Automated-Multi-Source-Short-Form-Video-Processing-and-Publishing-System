@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, FolderOpen, Link2, Loader2, Radio, Search, Sparkles } from 'lucide-react';
 import SegmentedControl from '../ui/SegmentedControl';
+import { useAuth } from '../../contexts/AuthContext';
 import { lerTemplates, salvarReceita } from '../../lib/automacao';
+import { PAUSA_MAX_S, opcoesDoMotor } from '../../lib/qualidade';
 import {
   DURACOES, FONTES, LAYOUTS, RECEITA_PADRAO, aplicarModelo, faltaParaLigar, linksDoTexto,
   modeloDoNicho, precisaDeDireitos,
@@ -50,6 +52,10 @@ function Marcar({ marcado, aoMudar, children, id }) {
 
 export default function ReceitaDoCanal({ canal, tela, aoSalvar }) {
   const receita = tela.receita;
+  // Tirar as pausas e os emojis (7.2) só aparecem com um motor que os faz: um
+  // de antes guardaria a escolha na receita e cortaria sem ela, em silêncio.
+  const { qualidadeNoMotor } = useAuth();
+  const opcoes = useMemo(() => opcoesDoMotor(qualidadeNoMotor), [qualidadeNoMotor]);
   const [spec, setSpec] = useState(receita.spec || RECEITA_PADRAO);
   const [textoDosLinks, setTextoDosLinks] = useState((receita.spec?.fonte?.links || []).join('\n'));
   const [direitos, setDireitos] = useState(false);
@@ -249,6 +255,20 @@ export default function ReceitaDoCanal({ canal, tela, aoSalvar }) {
             <Marcar id="receita-gancho" marcado={Boolean(edicao.gancho)} aoMudar={(v) => mudarEdicao('gancho', v)}>
               gancho escrito no começo do corte
             </Marcar>
+            {opcoes.silencios && (
+              <Marcar id="receita-silencios" marcado={Boolean(edicao.remover_silencios)}
+                      aoMudar={(v) => mudarEdicao('remover_silencios', v)}>
+                tirar as pausas longas
+                <span className="block text-muted text-[12px] leading-snug">
+                  Cada pausa entre falas encolhe para {String(PAUSA_MAX_S).replace('.', ',')} s.
+                </span>
+              </Marcar>
+            )}
+            {opcoes.emojis && edicao.legenda && (
+              <Marcar id="receita-emojis" marcado={Boolean(edicao.emojis)} aoMudar={(v) => mudarEdicao('emojis', v)}>
+                emojis na legenda
+              </Marcar>
+            )}
           </div>
           <label className="block" htmlFor="receita-template">
             <span className="eyebrow">estilo da legenda</span>

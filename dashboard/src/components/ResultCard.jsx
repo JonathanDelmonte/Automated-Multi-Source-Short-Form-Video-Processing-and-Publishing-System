@@ -7,6 +7,8 @@ import HookModal from './HookModal';
 import Modal from './ui/Modal';
 import SegmentedControl from './ui/SegmentedControl';
 import { renderInBrowser } from '../lib/renderInBrowser';
+import { useAuth } from '../contexts/AuthContext';
+import { opcoesDoMotor } from '../lib/qualidade';
 
 const QUIET_BTN = 'group flex flex-col items-center justify-center gap-1 py-2.5 sm:py-2 px-1 rounded-input border border-rule hover:bg-paper3 text-[11px] lowercase text-ink2 whitespace-nowrap transition-colors disabled:opacity-45 disabled:cursor-not-allowed';
 
@@ -33,6 +35,13 @@ function formatDuration(clip) {
 export default function ResultCard({ clip, index, jobId, durable, geminiApiKey, geminiNoMotor = false, onPlay, onPause, onBulkSubtitle, clipCount = 1, bulkProgress, initialState = null, onStateChange, onEditClip = null, onReframeClip = null }) {
     const [showDescModal, setShowDescModal] = useState(false);
     const [showSubtitleModal, setShowSubtitleModal] = useState(false);
+    // Os emojis da legenda (7.2): o que o corte tem agora. Segue o metadata
+    // (`clip.emojis`) e a última troca feita neste cartão, que o servidor só
+    // devolve no próximo recarregar dos resultados.
+    const { qualidadeNoMotor } = useAuth();
+    const emojisNoMotor = opcoesDoMotor(qualidadeNoMotor).emojis;
+    const [emojisDoCorte, setEmojisDoCorte] = useState(clip.emojis === true);
+    useEffect(() => { setEmojisDoCorte(clip.emojis === true); }, [clip.emojis]);
     const videoRef = React.useRef(null);
     // Pristine base clip (no burned subtitles/hook), stable regardless of how
     // clip.video_url mutates after server edits. Used as the compositing base
@@ -355,7 +364,8 @@ export default function ResultCard({ clip, index, jobId, durable, geminiApiKey, 
             // Karaoke styles are burned server-side (ASS word-highlight render);
             // the in-browser Remotion path only handles classic styles, and only
             // when the server file has no burned-in content to preserve.
-            if (options.remotion && options.style !== 'karaoke' && !hasServerBurns) {
+            // Os emojis (7.2) só o servidor desenha: com eles, sempre a queima.
+            if (options.remotion && options.style !== 'karaoke' && !hasServerBurns && !options.emojis) {
                 // Accumulate layer and render all layers together
                 const newLayers = { ...activeLayers, subtitles: options.remotion };
                 setActiveLayers(newLayers);
@@ -398,12 +408,16 @@ export default function ResultCard({ clip, index, jobId, durable, geminiApiKey, 
                     words: options.captions || null,
                     // Documento da secao 5. Quando vem, o servidor ignora os
                     // campos soltos acima -- ver `template.py` e o bloco 2.2.
-                    template: options.template || null
+                    template: options.template || null,
+                    // Os emojis (7.2): true/false liga ou tira; sem o campo, o
+                    // servidor mantém o que o corte tinha.
+                    emojis: typeof options.emojis === 'boolean' ? options.emojis : undefined,
                 })
             });
 
             if (!res.ok) throw new Error(await res.text());
             const data = await res.json();
+            if (typeof options.emojis === 'boolean') setEmojisDoCorte(options.emojis);
             if (data.new_video_url) {
                 const serverUrl = getApiUrl(data.new_video_url);
                 setServerVideoFile(data.new_video_url.split('/').pop());
@@ -801,6 +815,8 @@ export default function ResultCard({ clip, index, jobId, durable, geminiApiKey, 
                 jobId={jobId}
                 clipIndex={index}
                 existingHook={activeLayers.hook}
+                emojisNoMotor={emojisNoMotor}
+                emojisDoCorte={emojisDoCorte}
             />
 
             <HookModal

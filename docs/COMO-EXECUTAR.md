@@ -1803,6 +1803,64 @@ e as telas guardadas: são elas que dizem em que passo foi.
 
 ---
 
+## Passo 19 — Qualidade dos cortes: pausas, emojis e o carregamento com número
+
+No **Criar**, embaixo do formato, há agora o **acabamento**:
+
+- **estilo da legenda**: os estilos prontos (o karaokê amarelo é o de sempre) e
+  os templates que você salvou;
+- **IA que escolhe os momentos**: aparece quando há mais de uma IA com chave nas
+  Configurações. A escolhida tenta primeiro; se falhar, as outras respondem;
+- **tirar as pausas longas**: uma pausa entre falas encolhe para 0,4 s. Nenhuma
+  palavra sai;
+- **emojis na legenda**: um emoji colorido logo acima da legenda, na hora da
+  palavra que ele ilustra, no máximo um a cada 6 s.
+
+As escolhas ficam guardadas para o próximo vídeo. As duas caixas também estão na
+receita do canal (aba **Automação**), e a dos emojis está no **subtitles** de
+cada corte.
+
+Enquanto o vídeo processa, a tela do projeto mostra, embaixo das etapas, **uma
+linha por corte** e o **tempo estimado**. Só o enquadramento tem porcentagem — é
+a única parte medida, e a mais longa —; as outras aparecem pelo nome. O tempo
+estimado aparece depois de **3 vídeos processados** neste computador (a tela diz
+quantos já foram): ele vem de quanto esses vídeos levaram, e a série em partes
+conta à parte.
+
+### Roteiro de teste (7.2)
+
+1. **O carregamento** — é o "pronto quando" da etapa. Se este computador ainda
+   não processou 3 vídeos, processe até chegar lá. No vídeo seguinte, com a tela
+   do projeto aberta:
+   - a linha de cada corte passa por **cortando**, **enquadrando 12%** ... **100%**,
+     **pondo o gancho**, **pondo a legenda** e **pronto**;
+   - **compare com o log** (o botão de copiar o log leva a hora na frente): a
+     linha `⏱️ corte N: ffmpeg do reenquadramento, X quadros em Y s` sai quando o
+     corte N chega a 100%, e o X é o total de quadros daquele corte;
+   - anote o **faltam cerca de N min** assim que aparecer, e a hora em que o
+     vídeo terminou: a diferença é o erro da estimativa.
+2. **As pausas.** Um vídeo com pausas (uma conversa, um podcast), com **tirar as
+   pausas longas** marcado. O log diz `🤫 Remover silêncios: ...`, e o corte sai
+   mais curto, sem palavra cortada e com a boca no tempo da voz.
+3. **Os emojis.** **emojis na legenda** marcado, num vídeo que fale de coisas
+   concretas (dinheiro, comida, viagem): o emoji aparece colorido logo acima da
+   legenda, na hora da palavra. Depois, no **subtitles** de um corte, desmarcar
+   **emojis na legenda** e aplicar: o corte sai sem eles; reabrindo, a caixa
+   continua desmarcada.
+4. **O estilo e a IA.** Escolher **no meio da tela** e, se houver mais de uma IA,
+   uma diferente da automática: a legenda sai no meio do quadro, e a linha
+   `💰 Total cost (...)` do log diz qual IA respondeu.
+
+**O que me mandar de volta**: o log do vídeo do item 1 (o botão de copiar) e
+dois prints do carregamento, um no meio do enquadramento e outro perto do fim,
+com a hora em que terminou — é com eles que confiro se a porcentagem e o tempo
+estimado batem; um corte com as pausas tiradas e o mesmo sem (se a fala soou
+emendada, é o 0,4 s que precisa mudar); um print de um emoji fora do lugar, se
+algum sair; e **a sua lista** do que melhorar nos cortes, que é a outra metade
+desta etapa.
+
+---
+
 ## Armadilhas, todas vindas do código (ou do Windows)
 
 | Sintoma | Causa | Solução |
@@ -1839,6 +1897,7 @@ e as telas guardadas: são elas que dizem em que passo foi.
 | A Frota diz que não alcançou o adb do Windows | o adb não está ligado (o computador reiniciou) ou não está instalado | `atalhos\celulares.bat`. Se ele mostra o celular e a página continua sem ver, me avise e use o ajudante (Passo 18) |
 | O celular aparece como "esperando autorizar" | o aviso de depuração USB não foi aceito no celular | destravar o celular, aceitar o aviso e marcar "sempre permitir" |
 | O ensaio diz que o ADBKeyBoard não está instalado | sem ele o motor não digita a legenda com acento e emoji | instalar o ADBKeyBoard no celular (Passo 18); a entrega funciona sem ele |
+| O carregamento não mostra o tempo estimado | este computador tem menos de 3 vídeos medidos do mesmo tipo (a série conta à parte) | processar mais vídeos; a tela diz quantos já foram (Passo 19) |
 
 ---
 

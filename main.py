@@ -35,6 +35,10 @@ import audio_primeiro
 import aquecimento
 import sources
 import series
+import silencios
+import emojis
+import recut
+import progresso
 import audio_probe
 import prefilter
 import face_tracker
@@ -1153,7 +1157,8 @@ def cortes_da_serie(spec, duration, transcript, titulo_do_video, output_dir=None
     return {"shorts": shorts, "serie": series.resumo(spec, shorts, titulo_do_video)}
 
 
-def auto_caption_clip(clip_path, transcript, clip_start, clip_end, split_ranges=None):
+def auto_caption_clip(clip_path, transcript, clip_start, clip_end, split_ranges=None,
+                      emojis=None):
     """Burn the default caption style onto a finished clip.
 
     ``split_ranges``: (start, end) stretches, in clip seconds, rendered with
@@ -1173,6 +1178,11 @@ def auto_caption_clip(clip_path, transcript, clip_start, clip_end, split_ranges=
     Returns the captioned path, or None when captions were skipped (silent
     video, no words in range, AUTO_CAPTIONS=0, or any failure — a caption
     problem must never cost the user the clip they already paid for).
+
+    ``emojis`` (7.2): os emojis sugeridos por cima da legenda, na mesma
+    passada. None segue o job (`emojis.ligado_no_job`); o servidor, que
+    requeima a legenda depois de um gancho ou de um recorte, manda o que o
+    metadata do corte diz. Qualquer falha deles e a legenda sem emoji.
     """
     if os.environ.get("AUTO_CAPTIONS", "1").strip() == "0":
         return None
@@ -1234,11 +1244,25 @@ def auto_caption_clip(clip_path, transcript, clip_start, clip_end, split_ranges=
             print("   ℹ️ No words in range — clip ships without captions.")
             return None
 
-        _subs.burn_subtitles(
-            clip_path, ass_path, out_path,
-            alignment=estilo["alignment"], fontsize=estilo["fontsize"],
-            font_name=estilo["font_name"], font_color=estilo["font_color"],
-            border_color=estilo["border_color"], border_width=estilo["border_width"])
+        import shutil
+        import emojis as _emojis
+        if emojis is None:
+            emojis = _emojis.ligado_no_job()
+        sobreposicoes, temporaria = [], None
+        if emojis:
+            sobreposicoes, temporaria = _emojis.montar(
+                clip_path, transcript, clip_start, clip_end,
+                {**estilo, "split_ranges": split_ranges}, output_dir)
+        try:
+            _subs.burn_subtitles(
+                clip_path, ass_path, out_path,
+                alignment=estilo["alignment"], fontsize=estilo["fontsize"],
+                font_name=estilo["font_name"], font_color=estilo["font_color"],
+                border_color=estilo["border_color"], border_width=estilo["border_width"],
+                sobreposicoes=sobreposicoes)
+        finally:
+            if temporaria:
+                shutil.rmtree(temporaria, ignore_errors=True)
         print(f"   💬 Captions burned: {os.path.basename(out_path)}")
         return out_path
     except Exception as e:
@@ -2379,6 +2403,8 @@ if __name__ == '__main__':
             duration = (frame_count / fps) if fps else 0
             if not duration:
                 print("⚠️  Nao consegui medir a duracao da fonte.")
+        # A duracao da fonte, para o tempo estimado no painel (7.2).
+        progresso.fonte(duration, serie=bool(serie_spec))
 
         # 3. Transcribe — unless the video has no audio, in which case fall back
         # to Gemini vision (picks clips from the imagery instead of the speech).
@@ -2489,7 +2515,7 @@ if __name__ == '__main__':
                     # Retomada de uma serie (7.6): esta parte terminou a cadeia
                     # inteira antes do reinicio, e o arquivo continua na pasta.
                     pronta = partes_prontas[i]
-                    for chave in ("auto_hook", "layout_ranges"):
+                    for chave in ("auto_hook", "layout_ranges", "recipe", "emojis"):
                         if pronta.get(chave) is not None:
                             clip[chave] = pronta[chave]
                     print(f"CLIP_READY {i} {pronta['arquivo']}")
@@ -2516,9 +2542,11 @@ if __name__ == '__main__':
                     # barra: ela so conhece os cinco nomes de PIPELINE_STAGES.
                     with job_metrics.stage("05_06_render"):
                         # ffmpeg cut — re-encoding for precision on strict seconds
+                        progresso.fase(i + 1, "corte")
                         with job_metrics.substage("05_corte"):
                             cut_clip(input_video, clip_temp_path, start, end, i + 1)
 
+                        progresso.fase(i + 1, "enquadramento")
                         with job_metrics.substage("06_reenquadra"):
                             if reserva:
                                 success = parte_sem_reenquadrar(
@@ -2536,40 +2564,72 @@ if __name__ == '__main__':
                             with job_metrics.substage("06_marca_dagua"):
                                 apply_watermark(clip_final_path)
                         deliver_path = clip_final_path
+                        # Legenda e gancho leem as palavras no tempo do arquivo
+                        # que vao queimar: o do corte, ou o recorte sem silencios.
+                        falas, falas_ini, falas_fim = transcript, start, end
+                        # Remover silencios (7.2): um recorte automatico, no
+                        # formato do editor de cortes, a partir do corte
+                        # enquadrado -- que fica intacto no disco.
+                        if success and config_silencios and transcript:
+                            progresso.fase(i + 1, "silencios")
+                            with job_metrics.substage("06_silencios"):
+                                tirado = silencios.tirar(clip_final_path, transcript,
+                                                         start, end, config_silencios)
+                            if tirado:
+                                deliver_path = tirado["arquivo"]
+                                clip['recipe'] = {
+                                    "v": 1, "segments": tirado["trechos"],
+                                    "canonical_range": {"start": start, "end": end},
+                                    "silencios": {"pausas": tirado["pausas"],
+                                                  "antes_s": tirado["antes_s"],
+                                                  "depois_s": tirado["depois_s"]}}
+                                falas = recut.virtual_transcript(transcript, tirado["trechos"])
+                                falas_ini, falas_fim = 0.0, recut.total_duration(tirado["trechos"])
                         # Which stretches were stacked (SPLIT): captions go on the
                         # seam there, and /api/subtitle needs it again later.
                         import layout_ranges as _layouts
-                        clip['layout_ranges'] = _layouts.read(clip_final_path)
+                        clip['layout_ranges'] = _layouts.read(deliver_path)
                         # The hook was written from the transcript alone. When the
                         # render put this clip's meaning on the screen, rewrite hook
                         # and title from three of its frames BEFORE burning them.
                         # Numa serie o texto e "Parte N": nao ha gancho a
                         # reescrever pela imagem.
                         if success and not serie_spec and hook_grounding.wanted(
-                                clip['layout_ranges'], end - start):
+                                clip['layout_ranges'], falas_fim - falas_ini):
+                            progresso.fase(i + 1, "gancho")
                             with job_metrics.substage("06_hook_grounding"):
-                                hook_grounding.reground(clip_final_path, clip, transcript, start, end)
+                                hook_grounding.reground(deliver_path, clip, falas,
+                                                        falas_ini, falas_fim)
                         if success and serie_spec:
                             # O "Parte N" no video, pelo documento da serie: no
                             # comeco, o tempo todo, ou nao.
                             segundos = series.segundos_do_rotulo(serie_spec)
                             if segundos is not None:
+                                progresso.fase(i + 1, "gancho")
                                 with job_metrics.substage("06_gancho"):
                                     hooked = auto_hook_clip(
-                                        clip_final_path, clip, seconds=segundos,
+                                        deliver_path, clip, seconds=segundos,
                                         style=serie_spec.get("estilo_rotulo"))
                                 if hooked:
                                     deliver_path, clip['auto_hook'] = hooked
                         elif success and os.environ.get("AUTO_HOOK") == "1":
+                            progresso.fase(i + 1, "gancho")
                             with job_metrics.substage("06_gancho"):
-                                hooked = auto_hook_clip(clip_final_path, clip)
+                                hooked = auto_hook_clip(deliver_path, clip)
                             if hooked:
                                 deliver_path, clip['auto_hook'] = hooked
                         if success:
+                            progresso.fase(i + 1, "legenda")
+                            # Os emojis sugeridos (7.2) vao na mesma queima da
+                            # legenda; o metadata so guarda que o corte os tem,
+                            # e a troca de estilo depois os recalcula.
+                            if emojis_ligados:
+                                clip['emojis'] = True
                             with job_metrics.substage("06_legenda"):
                                 captioned = auto_caption_clip(
-                                    deliver_path, transcript, start, end,
-                                    split_ranges=_layouts.split_ranges(clip['layout_ranges']))
+                                    deliver_path, falas, falas_ini, falas_fim,
+                                    split_ranges=_layouts.split_ranges(clip['layout_ranges']),
+                                    emojis=emojis_ligados)
                             print(f"   ✅ Clip {i+1} ready: {clip_final_path}")
                             # Hand the API the file to actually serve for this clip.
                             # Without it the status poller guesses the clean reframe
@@ -2585,7 +2645,9 @@ if __name__ == '__main__':
                                 series.marcar_pronta(
                                     output_dir, i, captioned or deliver_path, len(shorts),
                                     extra={"auto_hook": clip.get("auto_hook"),
-                                           "layout_ranges": clip.get("layout_ranges")})
+                                           "layout_ranges": clip.get("layout_ranges"),
+                                           "recipe": clip.get("recipe"),
+                                           "emojis": clip.get("emojis")})
                     return success
                 finally:
                     if os.path.exists(clip_temp_path):
@@ -2593,6 +2655,17 @@ if __name__ == '__main__':
 
             clip_workers = max(int(os.environ.get("CLIP_WORKERS", "3")), 1)
             shorts = clips_data['shorts']
+            # Remover silencios (7.2): pedido pelo job ou pelo template.
+            config_silencios = silencios.config_do_job()
+            if config_silencios:
+                print(f"🤫 Remover silêncios: pausas acima de "
+                      f"{config_silencios['pausa_max_s'] * 1000:.0f} ms ficam com "
+                      f"esse tamanho (silêncio = abaixo de {config_silencios['limiar_db']:g} dB).")
+            # Emojis sugeridos na legenda (7.2): pedidos pelo job ou pelo template.
+            emojis_ligados = emojis.ligado_no_job()
+            if emojis_ligados:
+                print("😀 Emojis na legenda: ligados (um a cada "
+                      f"{emojis.SEGUNDOS_POR_EMOJI:g} s de corte, no máximo).")
             # As partes que um job anterior desta mesma serie ja deixou prontas
             # (retomada depois de um reinicio): nao se renderiza de novo.
             partes_prontas = series.prontas(output_dir) if serie_spec else {}
@@ -2645,7 +2718,9 @@ if __name__ == '__main__':
 
             # Persist per-clip render results added by the workers (auto_hook)
             # so the editor can see what is already burned into each clip.
-            if serie_spec or any('auto_hook' in c or 'hook_grounding' in c for c in shorts):
+            if serie_spec or any('auto_hook' in c or 'hook_grounding' in c or 'recipe' in c
+                                 or 'emojis' in c
+                                 for c in shorts):
                 with open(metadata_file, 'w') as f:
                     json.dump(clips_data, f, indent=2)
 

@@ -325,6 +325,15 @@ def _with_env_overrides(p: Provider) -> Provider:
 
 LONG_SOURCE_SECONDS = 40 * 60     # ~40 min de fala; sobrescrevivel
 
+#: O provedor que vai na frente num job (a escolha da criacao, 7.2). Variavel do
+#: job, que o manifesto de resume guarda (`app.ENV_DO_JOB`).
+VARIAVEL_DO_PRIMEIRO = "LLM_PRIMEIRO"
+
+
+def id_conhecido(provider_id) -> bool:
+    """Se `provider_id` e um provedor da cascata (configurado ou nao)."""
+    return isinstance(provider_id, str) and provider_id.strip().lower() in _BY_ID
+
 def _long_threshold() -> int:
     raw = (os.environ.get("LLM_LONG_SOURCE_SECONDS") or "").strip()
     if raw:
@@ -352,6 +361,15 @@ def cascade(duration_seconds: Optional[float] = None) -> list[Provider]:
     else:
         is_long = duration_seconds is not None and duration_seconds >= _long_threshold()
         order = [_BY_ID[i] for i in (ORDEM_LONGA if is_long else ORDEM_CURTA)]
+    # O modelo que quem criou o video escolheu (7.2, `LLM_PRIMEIRO`, so daquele
+    # job) vai na frente, e o resto da ordem continua de reserva: escolher um
+    # modelo nao pode deixar o job sem deteccao quando ele estiver fora do ar.
+    # So reordena o que ja esta na ordem -- nunca acrescenta quem o
+    # `LLM_CASCADE` deixou de fora.
+    primeiro = (os.environ.get(VARIAVEL_DO_PRIMEIRO) or "").strip().lower()
+    if primeiro and any(p.id == primeiro for p in order):
+        order = ([p for p in order if p.id == primeiro]
+                 + [p for p in order if p.id != primeiro])
     return [q for q in (_with_env_overrides(p) for p in order) if q.configured()]
 
 

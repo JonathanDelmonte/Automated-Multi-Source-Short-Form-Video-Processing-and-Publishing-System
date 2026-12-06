@@ -189,6 +189,10 @@ PADRAO = {
         "layout": "auto",
         "legenda": True,
         "gancho": True,
+        # As pausas longas entre falas encolhem (7.2, `silencios.py`).
+        "remover_silencios": False,
+        # Os emojis sugeridos na legenda (7.2, `emojis.py`).
+        "emojis": False,
         # O template de legenda salvo (`templates.id`); None = o padrao.
         "template_id": None,
     },
@@ -303,7 +307,7 @@ def normalizar(spec: Optional[dict], base: Optional[dict] = None) -> dict:
         raise ReceitaInvalida("a duração máxima tem de passar a mínima em pelo menos 5 s")
     if edicao.get("layout") not in LAYOUTS:
         raise ReceitaInvalida("layout tem de ser auto, split, screencast ou none")
-    for chave in ("legenda", "gancho"):
+    for chave in ("legenda", "gancho", "remover_silencios", "emojis"):
         if not isinstance(edicao.get(chave), bool):
             raise ReceitaInvalida(f"{chave} tem de ser true ou false")
     template_id = edicao.get("template_id")

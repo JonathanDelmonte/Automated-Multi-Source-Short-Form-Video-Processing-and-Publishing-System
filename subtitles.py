@@ -484,12 +484,16 @@ def _sanitize_font_name(name):
 def burn_subtitles(video_path, srt_path, output_path, alignment=2, fontsize=16,
                    font_name="Verdana", font_color="#FFFFFF",
                    border_color="#000000", border_width=2,
-                   bg_color="#000000", bg_opacity=0.0):
+                   bg_color="#000000", bg_opacity=0.0, sobreposicoes=None):
     """
     Burns subtitles into the video using FFmpeg.
     Supports two modes:
     - Outline mode (bg_opacity=0): Text with colored outline/border
     - Box mode (bg_opacity>0): Text with semi-transparent background box
+
+    `sobreposicoes` (7.2): os emojis sugeridos, ja desenhados e posicionados
+    pelo `emojis.montar`. Entram na MESMA passada da legenda, por cima dela --
+    nenhum encode a mais.
     """
     # Position mapping
     ass_alignment = 2
@@ -561,22 +565,50 @@ def burn_subtitles(video_path, srt_path, output_path, alignment=2, fontsize=16,
         vf = (f"subtitles=filename='{safe_srt_path}':fontsdir='{safe_fonts_dir}'"
               f":charenc=UTF-8:force_style='{style_string}'")
 
-    cmd = [
-        'ffmpeg', '-y',
-        '-i', video_path,
-        '-vf', vf,
-        '-c:a', 'copy',
-        *video_encode_args(QUALITY),
-        *METADATA_SCRUB,
-        '-movflags', '+faststart',
-        output_path
-    ]
+    if sobreposicoes:
+        import emojis as _emojis
+        entradas = []
+        for s in sobreposicoes:
+            entradas += ['-i', s['png']]
+        cmd = [
+            'ffmpeg', '-y',
+            '-i', video_path,
+            *entradas,
+            '-filter_complex', _emojis.grafo(vf, sobreposicoes),
+            '-map', f'[s{len(sobreposicoes)}]', '-map', '0:a?',
+            '-c:a', 'copy',
+            *video_encode_args(QUALITY),
+            *METADATA_SCRUB,
+            '-movflags', '+faststart',
+            output_path
+        ]
+    else:
+        cmd = [
+            'ffmpeg', '-y',
+            '-i', video_path,
+            '-vf', vf,
+            '-c:a', 'copy',
+            *video_encode_args(QUALITY),
+            *METADATA_SCRUB,
+            '-movflags', '+faststart',
+            output_path
+        ]
 
     _log(f"🎬 Burning subtitles: {' '.join(cmd)}")
     result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
     if result.returncode != 0:
         stderr_text = result.stderr.decode(errors='replace')
+        if sobreposicoes:
+            # O emoji e enfeite; a legenda nao. Uma queima que cai por causa
+            # deles tenta de novo sem eles, em vez de entregar o corte mudo.
+            _log(f"⚠️ Emojis: a queima com eles falhou; a legenda sai sem eles. "
+                 f"({stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ''})")
+            return burn_subtitles(video_path, srt_path, output_path, alignment=alignment,
+                                  fontsize=fontsize, font_name=font_name,
+                                  font_color=font_color, border_color=border_color,
+                                  border_width=border_width, bg_color=bg_color,
+                                  bg_opacity=bg_opacity)
         _log(f"❌ FFmpeg Subtitle Error: {stderr_text}")
         raise Exception(f"FFmpeg failed: {stderr_text}")
 

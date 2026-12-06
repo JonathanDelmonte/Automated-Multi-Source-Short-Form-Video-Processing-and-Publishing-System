@@ -228,6 +228,86 @@ quando mandar a lista.
 **Pronto quando:** a lista do autor está feita, e um vídeo mostra o carregamento
 com porcentagem e tempo estimado que batem com o log.
 
+**Andamento:**
+
+| Parte | O quê | Situação |
+|---|---|---|
+| 7.2a | motor: tirar as pausas longas do corte (o `cuts.removeSilence`) | feita (6-dez) |
+| 7.2b | motor: emojis sugeridos na legenda | feita (6-dez) |
+| 7.2c | motor: escolher na criação o estilo da legenda e a IA que escolhe os momentos | feita (6-dez) |
+| 7.2d | motor: a porcentagem de cada corte e o tempo estimado | feita (6-dez) |
+| 7.2e | painel: o acabamento no Criar, na receita do canal e no modal de legenda; o carregamento no projeto | feita (6-dez) |
+| 7.2f | conferir as telas no computador (1280 px) e no celular (390 px), docs, CI | feita (6-dez) |
+| — | a lista do autor | **esperando a lista** |
+
+**Como a 7.2 ficou, e por quê:**
+
+- **Tirar as pausas longas** é uma caixa no Criar e na receita do canal,
+  desligada de padrão. Uma pausa entre falas **encolhe** para 0,4 s (metade de
+  cada lado), e nenhuma palavra sai: cortar a pausa inteira faria a fala grudar
+  e soar editada. Só sai o que é silêncio **nas duas medidas** — a lacuna entre
+  duas palavras da transcrição e o áudio abaixo de −35 dB —, porque a
+  transcrição sozinha cortaria um riso ou uma música, e o áudio sozinho
+  cortaria a pausa de quem fala baixo. O começo e o fim do corte ficam.
+- **O corte sem as pausas é um recorte, como o do editor de cortes**: o corte
+  enquadrado fica no disco, e o editor, a troca de legenda, o gancho e a
+  compilação do vídeo longo funcionam com ele sem nada novo. Pelo mesmo motivo,
+  os limites são os do editor: no máximo 12 trechos.
+- **Emojis na legenda** é outra caixa, no Criar, na receita e no modal de
+  legenda de cada corte. Um emoji colorido aparece logo acima da legenda quando
+  a palavra é dita (dinheiro 💰, praia 🏖️), no máximo um a cada 6 s e 8 por
+  corte, nunca o mesmo duas vezes seguidas. **Quem escolhe é um dicionário, não
+  a IA** (português, inglês e espanhol): é grátis, não gasta cota e dá a mesma
+  resposta toda vez — trocar o estilo da legenda depois não troca os emojis, e
+  vale também para a série, que não chama IA nenhuma.
+- **O emoji é uma imagem por cima da legenda**, e não letra dela: o programa
+  que desenha a legenda só sabe pôr emoji em branco e preto. Entra na mesma
+  passada da legenda, sem custar uma codificação a mais. Se algo falhar, a
+  legenda sai sem os emojis — nunca sem legenda.
+- **O estilo da legenda na criação**: os seis estilos prontos e os templates
+  salvos, num campo só. O padrão (o karaokê amarelo) é o de sempre, e com um
+  template o estilo escolhido troca só a legenda dele.
+- **A IA que escolhe os momentos**: as que têm chave nas Configurações. A
+  escolhida tenta primeiro e as outras ficam de reserva — escolher uma não pode
+  deixar o vídeo sem cortes no dia em que ela estiver fora do ar. A tela avisa
+  quando a escolhida pode usar o que você manda para treinar.
+- **As escolhas ficam guardadas no navegador** para o próximo vídeo.
+- **O carregamento**, embaixo da barra das etapas: uma linha por corte com o que
+  ele está fazendo — cortando, enquadrando 45%, tirando os silêncios, pondo o
+  gancho, pondo a legenda, pronto. **Só o enquadramento tem porcentagem**,
+  porque é a única parte medida (os quadros que o ffmpeg já fez sobre os do
+  corte) e é a parte longa; as outras aparecem pelo nome, com a barra pulsando.
+  A regra de antes valeu: barra que mente é pior que barra nenhuma.
+- **O tempo estimado vem dos vídeos deste computador**: quanto os últimos 10
+  do mesmo tipo levaram para cada minuto de vídeo (série e cortes não se
+  misturam), vezes a duração deste. Vale a mediana, e não a média, para que um
+  vídeo que esperou na fila não arraste os outros. Com menos de 3 vídeos medidos, a tela diz quantos faltam em vez de
+  inventar; passou da conta, ela diz "passou da estimativa", nunca um número
+  negativo.
+- **O site novo com o programa velho não oferece nada disto**
+  (`/api/config.qualidade`): um programa de antes da 7.2 ignoraria os campos
+  novos, e o vídeo sairia com as pausas sem erro nenhum.
+
+**Onde a 7.2 está (6-dez-2026).** O carregamento roda nos testes: os marcadores
+do processamento ao servidor, o ffmpeg de verdade contando os quadros até o
+último, a linha de cada corte, a estimativa e o motivo quando ela não existe
+(`tests/test_progresso.py`). As pausas saem num ffmpeg de verdade, com o som
+colado na imagem (`tests/test_silencios.py`); os emojis são queimados de verdade
+acima da legenda — de uma linha embaixo, de várias linhas embaixo e no meio do
+quadro —, e somem fora da vez deles (`tests/test_emojis.py`); a IA escolhida
+vai na frente e o estilo vai para a legenda do vídeo
+(`tests/test_escolhas_da_criacao.py`); e as regras do painel rodam no `node`
+contra as do motor (`tests/test_painel_da_qualidade.py`). As
+telas foram conferidas com o motor de verdade, no computador e no celular, com o
+andamento do vídeo simulado (aqui não há como rodar o processamento): o pedido
+saiu com as quatro escolhas, elas ficaram guardadas para o próximo vídeo, o
+carregamento mostrou as três situações (com a estimativa, sem vídeos medidos que
+bastem e passado da conta), o modal de legenda tirou os emojis de um corte e
+lembrou disso ao reabrir, e a receita do canal esconde os emojis quando a
+legenda está desligada. **O que falta**: a lista do autor; e, no PC dele,
+conferir num vídeo de verdade que a porcentagem e o tempo estimado batem com o
+log — o roteiro está no `COMO-EXECUTAR.md`, Passo 19.
+
 ### 7.3 — Contas de verdade: conectar e publicar
 
 - **Cada pessoa usa o próprio cadastro de aplicativo** (decisão de 26-set-2026),
@@ -1086,7 +1166,8 @@ plataformas chinesas da 7.10.
 
 Ordem combinada: **a 7.1 primeiro**. Depois dela, a próxima se confirma com o
 autor ao fim de cada etapa. A qualidade dos cortes (7.2) fica para o fim, e ele
-pode puxá-la antes quando mandar a lista.
+pode puxá-la antes quando mandar a lista. (Ela entrou por último, em 6-dez-2026,
+com o que o plano já previa; a lista entra quando chegar.)
 
 ```
 7.1 estrutura ──┬── 7.3 contas e publicar ──┬── 7.4 análises
@@ -1243,6 +1324,13 @@ pergunta nova ao autor — no meio, só o limite de uso, e "continue". Nenhuma
 decisão nova nesta etapa. Das grandes, falta a 7.2 (a qualidade dos cortes), que
 espera a lista dele; e o teste no PC dele continua sendo o do final, tudo junto,
 com o Passo 18 do `COMO-EXECUTAR.md` para a frota.
+
+**6-dez-2026, a 7.2:** "continue para proxima etapa" — a 7.2, a última que
+faltava. A lista do autor ainda não chegou, e a etapa não esperou por ela: entrou
+o que o plano já previa (o que o Brevidy tem e a tela de carregamento com
+número). No meio, só o limite de uso e "continue". Nenhuma decisão nova; a lista
+fica pedida, e entra como uma parte a mais desta etapa quando chegar. O teste no
+PC dele continua sendo o do final, com o Passo 19 do `COMO-EXECUTAR.md`.
 
 ## Fontes
 

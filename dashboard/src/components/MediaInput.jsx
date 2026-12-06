@@ -1,6 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link2, Upload, FileVideo, X, Info, Loader2, ChevronDown } from 'lucide-react';
 import { getApiUrl } from '../config';
+import { useAuth } from '../contexts/AuthContext';
+import { lerTemplates } from '../lib/automacao';
+import {
+    CHAVE_DAS_ESCOLHAS, ESCOLHAS_PADRAO, ESTILO_PADRAO, ESTILOS_DE_LEGENDA, PAUSA_MAX_S,
+    SEGUNDOS_POR_EMOJI, camposDoPedido, lerEscolhas, modelosParaEscolher, opcoesDoMotor,
+    valorDoEstilo, valorDoTemplate,
+} from '../lib/qualidade';
 
 const SUPPORTED_PLATFORMS = [
     'YouTube', 'Vimeo', 'TikTok', 'X / Twitter', 'Twitch',
@@ -36,7 +43,31 @@ export default function MediaInput({ onProcess, isProcessing }) {
     const [layout, setLayout] = useState(() => {
         try { return localStorage.getItem('os_layout') || 'auto'; } catch { return 'auto'; }
     });
+    // O acabamento (7.2): tirar as pausas longas, o estilo da legenda, a IA que
+    // escolhe os momentos e os emojis. Só aparece o que o motor deste
+    // computador sabe fazer (um de antes ignoraria os campos em silêncio), e a
+    // escolha fica guardada para o próximo vídeo.
+    const { qualidadeNoMotor, localLlm } = useAuth();
+    const opcoes = useMemo(() => opcoesDoMotor(qualidadeNoMotor), [qualidadeNoMotor]);
+    const modelos = useMemo(() => modelosParaEscolher(localLlm), [localLlm]);
+    const [escolhas, setEscolhas] = useState(() => {
+        try { return lerEscolhas(localStorage.getItem(CHAVE_DAS_ESCOLHAS)); } catch { return { ...ESCOLHAS_PADRAO }; }
+    });
+    const [templates, setTemplates] = useState([]);
+    const mudar = (campo, valor) => setEscolhas((e) => ({ ...e, [campo]: valor }));
+    const modeloEscolhido = modelos.find((m) => m.id === escolhas.modelo) || null;
+    const temAcabamento = opcoes.silencios || opcoes.emojis || opcoes.estilos.length > 0
+        || (opcoes.modelo && modelos.length > 1);
     const infoRef = useRef(null);
+
+    // Os templates salvos entram no seletor de estilo. Sem banco (503), só os
+    // estilos prontos.
+    useEffect(() => {
+        if (!opcoes.estilos.length) return undefined;
+        let vivo = true;
+        lerTemplates().then((r) => { if (vivo && r.ok) setTemplates(r.data?.templates || []); });
+        return () => { vivo = false; };
+    }, [opcoes.estilos.length]);
 
     // Close the compatibility popover on any outside click.
     useEffect(() => {
@@ -85,11 +116,13 @@ export default function MediaInput({ onProcess, isProcessing }) {
             autoHook,
             autoHookStyle,
             layout,
+            qualidade: camposDoPedido(escolhas, opcoes, { modelos, templates }),
         };
         try {
             localStorage.setItem('os_auto_hook', autoHook ? '1' : '0');
             localStorage.setItem('os_auto_hook_style', autoHookStyle);
             localStorage.setItem('os_layout', layout);
+            localStorage.setItem(CHAVE_DAS_ESCOLHAS, JSON.stringify(escolhas));
         } catch { /* ignore */ }
         if (mode === 'url' && url) {
             onProcess({ type: 'url', payload: url, acknowledged: true, outputFormat, ...advanced });
@@ -243,6 +276,100 @@ export default function MediaInput({ onProcess, isProcessing }) {
                         })}
                     </div>
                 </div>
+
+                {/* O acabamento dos cortes (7.2). Fora das opções avançadas: é
+                    escolha de todo vídeo, não ajuste fino. */}
+                {temAcabamento && (
+                    <div className="mt-5 space-y-3" data-acabamento>
+                        <p className="eyebrow">acabamento</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {opcoes.estilos.length > 0 && (
+                                <label className="block min-w-0">
+                                    <span className="text-xs text-ink2">estilo da legenda</span>
+                                    <select
+                                        value={escolhas.estilo}
+                                        onChange={(e) => mudar('estilo', e.target.value)}
+                                        className="input-field mt-1.5 text-sm"
+                                        data-estilo-da-legenda
+                                    >
+                                        <option value="">{ESTILOS_DE_LEGENDA[ESTILO_PADRAO]} (o padrão)</option>
+                                        <optgroup label="estilos prontos">
+                                            {opcoes.estilos.filter((id) => id !== ESTILO_PADRAO).map((id) => (
+                                                <option key={id} value={valorDoEstilo(id)}>{ESTILOS_DE_LEGENDA[id] || id}</option>
+                                            ))}
+                                        </optgroup>
+                                        {templates.length > 0 && (
+                                            <optgroup label="templates salvos">
+                                                {templates.map((t) => (
+                                                    <option key={t.id} value={valorDoTemplate(t.id)}>{t.name}</option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                    </select>
+                                </label>
+                            )}
+                            {opcoes.modelo && modelos.length > 1 && (
+                                <label className="block min-w-0">
+                                    <span className="text-xs text-ink2">IA que escolhe os momentos</span>
+                                    <select
+                                        value={modeloEscolhido ? modeloEscolhido.id : 'auto'}
+                                        onChange={(e) => mudar('modelo', e.target.value)}
+                                        className="input-field mt-1.5 text-sm"
+                                        data-modelo-da-ia
+                                    >
+                                        <option value="auto">automática (a ordem de sempre)</option>
+                                        {modelos.map((m) => (
+                                            <option key={m.id} value={m.id}>{m.nome}</option>
+                                        ))}
+                                    </select>
+                                    <span className="block mt-1 text-[11px] leading-snug text-muted">
+                                        {modeloEscolhido
+                                            ? `${modeloEscolhido.nome} tenta primeiro; se falhar, as outras ficam de reserva.${modeloEscolhido.treina ? ' Esta pode usar o que você manda para treinar.' : ''}`
+                                            : 'Se uma falhar, a seguinte responde.'}
+                                    </span>
+                                </label>
+                            )}
+                        </div>
+                        {(opcoes.silencios || opcoes.emojis) && (
+                            <div className="space-y-2.5">
+                                {opcoes.silencios && (
+                                    <label className="flex items-start gap-2 text-xs text-ink2 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={escolhas.removerSilencios}
+                                            onChange={(e) => mudar('removerSilencios', e.target.checked)}
+                                            className="mt-px w-4 h-4 shrink-0 accent-[var(--color-accent)] cursor-pointer"
+                                            data-remover-silencios
+                                        />
+                                        <span className="min-w-0">
+                                            tirar as pausas longas
+                                            <span className="block text-[11px] text-muted leading-snug">
+                                                Uma pausa entre falas encolhe para {String(PAUSA_MAX_S).replace('.', ',')} s. Nenhuma palavra sai.
+                                            </span>
+                                        </span>
+                                    </label>
+                                )}
+                                {opcoes.emojis && (
+                                    <label className="flex items-start gap-2 text-xs text-ink2 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={escolhas.emojis}
+                                            onChange={(e) => mudar('emojis', e.target.checked)}
+                                            className="mt-px w-4 h-4 shrink-0 accent-[var(--color-accent)] cursor-pointer"
+                                            data-emojis
+                                        />
+                                        <span className="min-w-0">
+                                            emojis na legenda
+                                            <span className="block text-[11px] text-muted leading-snug">
+                                                Um emoji colorido sobre a palavra que ele ilustra (dinheiro 💰, praia 🏖️), no máximo um a cada {SEGUNDOS_POR_EMOJI} s.
+                                            </span>
+                                        </span>
+                                    </label>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Advanced generation controls — collapsed by default; blank = AI decides */}
                 <div className="mt-4">

@@ -27,6 +27,9 @@ export async function enviarVideo(dados, { apiKey = '', forcarBaixaQualidade = f
     channel_id: canalId || null,
     // A série em partes (7.6): o documento dela. Sem ele, os cortes de sempre.
     serie: dados.serie || null,
+    // A qualidade dos cortes (7.2): o formulário já manda só o que este motor
+    // oferece e o que a pessoa escolheu (`lib/qualidade.js:camposDoPedido`).
+    ...(dados.qualidade || {}),
   };
   const presentes = Object.fromEntries(Object.entries(avancado).filter(([, v]) => v != null));
 

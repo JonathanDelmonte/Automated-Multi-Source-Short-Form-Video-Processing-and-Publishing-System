@@ -44,7 +44,11 @@ export const RECEITA_PADRAO = {
   fonte: { tipo: 'busca', tema: '', duracao: 'longa', links: [], twitch: '' },
   edicao: {
     cortes_por_video: 5, duracao_min: 20, duracao_max: 60, layout: 'auto',
-    legenda: true, gancho: true, template_id: null,
+    legenda: true, gancho: true,
+    // A qualidade dos cortes (7.2): as pausas longas encolhem, e os emojis
+    // sugeridos na legenda. Os dois começam desligados, como no motor.
+    remover_silencios: false, emojis: false,
+    template_id: null,
   },
   ritmo: { videos_por_dia: 1 },
   direitos: null,

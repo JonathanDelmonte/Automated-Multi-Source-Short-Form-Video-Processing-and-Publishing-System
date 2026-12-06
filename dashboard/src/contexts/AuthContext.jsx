@@ -165,6 +165,11 @@ export function AuthProvider({ children }) {
     // O motor sabe fazer vídeo longo (7.8): o de antes ignora o `formato` e faria
     // um vídeo curto no lugar do episódio, sem erro nenhum.
     videoLongoNoMotor: config.video_longo === true,
+    // O que o motor sabe fazer na qualidade do corte (7.2): tirar silêncios,
+    // estilo e IA escolhidos na criação, emojis e o carregamento com número.
+    // Um de antes ignora os campos novos em silêncio; sem a marca, a tela não
+    // os oferece (`lib/qualidade.js:opcoesDoMotor`).
+    qualidadeNoMotor: config.qualidade || null,
     configCarregada,
     jobRetentionSeconds: config.jobRetentionSeconds || null,
     loading,

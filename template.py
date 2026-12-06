@@ -164,6 +164,11 @@ def normalizar(spec: dict | None) -> dict:
     if preset not in PRESETS_DE_LEGENDA:
         conhecidos = ", ".join(sorted(PRESETS_DE_LEGENDA))
         raise TemplateInvalido(f"captions.preset '{preset}' nao existe. Conhecidos: {conhecidos}")
+    # Os emojis sugeridos (7.2): um interruptor, nao um argumento do
+    # `generate_ass` -- quem os poe e o `emojis.py`, por cima da legenda.
+    if not isinstance(legendas.get("emojis", False), bool):
+        raise TemplateInvalido(
+            f"captions.emojis: esperava true ou false, veio {legendas.get('emojis')!r}")
 
     area = doc.get("safeArea") or {}
     topo = _numero(area.get("topPct", 12), "safeArea.topPct", 0, 45)
@@ -198,7 +203,14 @@ def normalizar(spec: dict | None) -> dict:
         _numero(ov.get("opacity", 1.0), f"overlays[{i}].opacity", 0, 1)
 
     _numero((doc.get("audio") or {}).get("gainDb", -22), "audio.gainDb", -60, 0)
-    _numero((doc.get("cuts") or {}).get("thresholdDb", -35), "cuts.thresholdDb", -90, 0)
+    cortes = doc.get("cuts") or {}
+    _numero(cortes.get("thresholdDb", -35), "cuts.thresholdDb", -90, 0)
+    # Os dois que o `silencios.py` le (7.2): uma pausa maxima fora disto ou
+    # cortaria a fala colada (abaixo de 100 ms) ou nao tiraria nada.
+    _numero(cortes.get("maxGapMs", 400), "cuts.maxGapMs", 100, 3000)
+    if not isinstance(cortes.get("removeSilence", False), bool):
+        raise TemplateInvalido(
+            f"cuts.removeSilence: esperava true ou false, veio {cortes.get('removeSilence')!r}")
     return doc
 
 
@@ -262,6 +274,8 @@ def kwargs_de_legenda(spec: dict | None) -> dict:
     for chave, valor in legendas.items():
         if chave == "yAnchor":
             continue          # posicao vem de safeArea, nao daqui
+        if chave == "emojis":
+            continue          # quem poe e o `emojis.py`, nao o `generate_ass`
         if chave == "maxWords":
             base["max_chars"] = chars_por_palavras(valor)
             continue

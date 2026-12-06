@@ -267,9 +267,11 @@ salva, DELETE apaga). Primeiro uso do banco por um caminho do pipeline.
   pipeline funciona sem ele. Quem usar templates recebe 503 dizendo o que
   rodar.
 - **O seed grava o `template.PADRAO`, nao o exemplo da secao 5.** O exemplo
-  referencia `logo.png`, `endcard.mp4` e `lofi_01.mp3`, que nao existem, e liga
-  `cuts.removeSilence`, que ninguem implementa -- como documentacao esta certo,
-  como linha que o painel lista e um template que promete o que nao faz.
+  referencia `logo.png`, `endcard.mp4` e `lofi_01.mp3`, que nao existem -- como
+  documentacao esta certo, como linha que o painel lista e um template que
+  promete o que nao faz. E liga `cuts.removeSilence`, que so passou a existir
+  na 7.2 (`silencios.py`) e mesmo assim nao e escolha para todo corte de toda
+  instalacao: ligado no padrao, as pausas sairiam sem ninguem pedir.
 - **`maxWords` nao e `max_chars`.** A secao 5 conta PALAVRAS, o `generate_ass`
   conta CARACTERES; a traducao ingenua (que o bloco 2.1 fez) virava bloco de
   tres LETRAS a partir do proprio exemplo da secao 5. Hoje converte por
@@ -1220,10 +1222,10 @@ portrait clip cannot reproduce the shrink either.
 ### API Endpoints
 | Method | Route | Purpose |
 |--------|-------|---------|
-| POST | `/api/process` | Submit video for processing |
-| GET | `/api/status/{job_id}` | Poll job status and logs |
+| POST | `/api/process` | Submit video for processing (7.2: `remover_silencios`, `estilo_legenda`, `modelo_ia`, `emojis`) |
+| GET | `/api/status/{job_id}` | Poll job status and logs (7.2: `cortes`, `previsao`, `sem_previsao` -- o carregamento) |
 | POST | `/api/edit` | Apply AI video effects |
-| POST | `/api/subtitle` | Generate and apply subtitles (auto-transcribes dubbed videos) |
+| POST | `/api/subtitle` | Generate and apply subtitles (auto-transcribes dubbed videos; 7.2: `emojis`) |
 | POST | `/api/hook` | Add text hook overlays |
 | POST | `/api/auth/bootstrap` | Da senha ao dono que ja existe (uma vez so) |
 | POST | `/api/auth/login` | Entra e devolve o token |
@@ -1401,7 +1403,10 @@ seguinte.
   fazia com `CLIP_READY`. O `_stage_view` devolve `stage_index`/`stage_total`
   sobre `PIPELINE_STAGES`. Nao ha porcentagem porque nao ha medicao: a
   transcricao nao reporta progresso e o render varia com o numero de cortes.
-  Uma barra que mente e pior que barra nenhuma.
+  Uma barra que mente e pior que barra nenhuma. (A barra dos estagios continua
+  assim. Desde a 7.2 ha numero onde ha medida -- os quadros do enquadramento de
+  cada corte e o tempo estimado pela media da maquina --, embaixo dela: ver "A
+  qualidade dos cortes", na Fase 7.)
 - No painel: a pagina **Projetos** (`ProjectsGrid.jsx`) com uma grade de
   cartoes, um por video -- abrir, apagar (com confirmacao, porque leva os
   cortes junto), trocar o canal e criar novo. A **capa e o proprio clipe**
@@ -3277,6 +3282,103 @@ etapa 7.10, ADR-015): Douyin, Kuaishou, Bilibili e Xiaohongshu.
   verdade**, com um celular que simula as telas do Instagram: e por ele que o CI
   ensina, ensaia e publica. O resto -- o `uiautomator` lendo a tela de verdade, o
   ADBKeyBoard, o `host.docker.internal` -- e o Passo 18 do `COMO-EXECUTAR.md`.
+
+**A qualidade dos cortes** (`silencios.py`, `emojis.py`, `progresso.py`,
+`lib/qualidade.js`, `CarregamentoDosCortes.jsx`; etapa 7.2, sem a lista do
+autor, que ainda nao chegou):
+
+- **Tirar silencios corta so onde as DUAS medidas concordam**: a lacuna entre
+  palavras da transcricao E o `silencedetect` abaixo do limiar (-35 dB). A
+  transcricao sozinha cortaria um riso ou uma musica; o audio sozinho, a pausa
+  de quem fala baixo. A pausa ENCOLHE para o `maxGapMs` (400 ms, metade de cada
+  lado), nunca some -- inteira, a fala gruda e soa editada. Inicio e fim do
+  corte nunca saem: o respiro e do `clip_selection`.
+- **O resultado e um recorte do editor**: o `recipe` com os trechos no tempo da
+  FONTE (mais `canonical_range` e o resumo em `silencios`) e o arquivo
+  `recut_*`, feito a partir do corte enquadrado, que fica intacto. E por isso
+  que legenda, troca de estilo, gancho, editor e compilacao (7.8) funcionam sem
+  codigo novo, e que os limites sao os do editor (12 trechos, 0,5 s cada).
+  Gancho e legenda queimam no tempo do recorte (`recut.virtual_transcript`).
+- **Um ffmpeg so, cortado por QUADRO** (`trim`/`atrim` -> `concat`): sem
+  alinhar ao quadro, cada emenda arredondaria a imagem e nao o som -- o defeito
+  do render por trecho do `reframe_v2` (22-set-2026).
+- Liga por `REMOVE_SILENCE=1` (a caixa do Criar e a receita) ou pelo template
+  (`cuts.removeSilence`, com `thresholdDb` e `maxGapMs` -- este validado entre
+  100 e 3000). Falha aberto: o corte segue como saiu do enquadramento.
+- **Os emojis sao escolhidos por um DICIONARIO** (`emojis.CONCEITOS`, pt/en/es),
+  nao pela IA: gratis, sem cota, a mesma resposta toda vez (trocar o estilo nao
+  troca os emojis), e vale para a serie, que nao chama IA. Ficam de fora a
+  palavra de figura ("todo mundo", "meu Deus"), bandeira (o Windows nao tem
+  emoji de bandeira: sairiam duas letras) e emoji novo demais para a fonte do
+  Windows 10. Teto: um a cada 6 s, 8 por corte, 2,5 s entre dois, o mesmo no
+  maximo 2 vezes e nunca seguido.
+- **O emoji e PNG por cima, nao texto do ASS**: medido em 6-dez-2026, a libass
+  desenha emoji em branco e preto. O Pillow o desenha com a fonte de emoji do
+  `hooks.py`, e o ffmpeg o sobrepoe na MESMA passada da legenda
+  (`burn_subtitles(..., sobreposicoes=)`): nenhum encode a mais. Se a queima
+  com sobreposicoes falhar, a legenda e queimada de novo sem elas -- nunca um
+  corte sem legenda por causa de emoji.
+- **A posicao e a da libass, medida**: PlayResY 288 e PlayResX 384 (a libass
+  completa 4:3), margem lateral 10, a letra do tamanho das metricas "win"
+  (OS/2) da fonte. Errar para MAIS linhas so deixa um respiro; para menos, o
+  emoji cobriria as palavras -- por isso, sem a fonte em disco, a largura de
+  cada letra e estimada pelo lado largo (0,62).
+- **O metadata guarda so `emojis: true`**: os emojis sao recalculados da
+  transcricao a cada queima, entao acompanham o recorte, as pausas tiradas e
+  as palavras corrigidas no modal. No `/api/subtitle`, `true`/`false` muda e
+  fica gravado; nulo deixa o template decidir, se ele traz `captions.emojis`,
+  e senao mantem o que o corte tinha (trocar a cor nao os tira). Dublagem sai sem emoji: a transcricao guardada nao e a dela. Ligam
+  por `CAPTION_EMOJIS=1` ou `captions.emojis` do template, que o
+  `kwargs_de_legenda` pula -- o `generate_ass` nao o recebe.
+- **A IA escolhida vai NA FRENTE, e as outras ficam de reserva**
+  (`LLM_PRIMEIRO`, variavel do job): escolher um modelo nao pode deixar o job
+  sem deteccao no dia em que ele cair. So reordena o que ja esta na ordem --
+  nunca acrescenta quem o `LLM_CASCADE` deixou de fora. Id desconhecido e 400
+  (`llm_cascade.id_conhecido`); id conhecido sem chave cai pelo filtro de
+  sempre.
+- **O estilo da criacao e um preset sem template salvo** (`estilo_legenda`):
+  vira `{"captions": {"preset": ...}}` no `caption_template.json` do job; com
+  `template_id` junto, troca so a legenda do template (area segura e cortes
+  continuam). Preset desconhecido e 400.
+- `ENV_DO_JOB` guarda as tres variaveis (`REMOVE_SILENCE`, `CAPTION_EMOJIS`,
+  `LLM_PRIMEIRO`): o job retomado continua com as escolhas.
+- **O carregamento tem numero SO onde ha medida** (a regra de 13-set-2026): a
+  porcentagem e so do ENQUADRAMENTO -- os quadros do `-progress` do ffmpeg do
+  `reframe_v2` sobre os do corte, a mesma soma da linha `⏱️ corte N` do log --,
+  e as outras fases vao pelo nome. Marcadores no stdout (`__FONTE__`,
+  `__CORTE__`, `__QUADROS__`), consumidos e descartados pelo `app.py` como o
+  `CLIP_READY`, e so com `CORTES_PROGRESSO=1`, que o job liga: o recorte do
+  editor roda o mesmo reenquadramento DENTRO do servidor e nao pode encher o
+  log dele.
+- **O `-progress` sai por `reframe_v2._run_com_progresso`**: o stderr e lido
+  numa thread (o cano cheio travaria o ffmpeg) e o prazo e um `Timer` que mata o
+  processo e vira `TimeoutExpired`, como o `_run` de sempre. Um aviso que
+  quebra nao derruba o render. O numero do corte vem do NOME do arquivo
+  (`numero_do_corte`); sem ele, nao avisa.
+- **O tempo estimado e a MEDIANA do fator de tempo real** (parede / duracao da
+  fonte) dos ultimos 10 jobs DO MESMO TIPO -- a serie renderiza o video inteiro,
+  e misturar erraria os dois --, vezes a duracao desta fonte. Mediana para que
+  um job que esperou a fila nao arraste os outros. Le banco e sidecar como o
+  `/api/tempo`, casando por `job_id`, sem o proprio job, e UMA vez por job
+  (`app._carregamento`); a cada pergunta muda so o restante.
+- **Abaixo de 3 medidos nao ha numero, e a tela diz por que**: `sem_previsao`
+  e `{"motivo": "fonte"}` (a duracao nao chegou: o painel espera calado) ou
+  `{"motivo": "historico", "minimo", "medidos"}` (o painel diz quantos
+  faltam). Historico ilegivel fica SEM motivo: "0 medidos" ali afirmaria o que
+  ninguem leu. Passou da conta: `passou: true` e `restante_s` 0, nunca negativo.
+- **`/api/config.qualidade` e a marca**: um motor de antes da 7.2 IGNORA os
+  campos novos do `/api/process`, e o video sairia com as pausas sem erro. O
+  painel so oferece o que esta la (`opcoesDoMotor`), e o `camposDoPedido` so
+  manda o que ainda existe: template apagado, estilo desconhecido ou IA sem
+  chave voltam ao padrao em vez de virar 400. Nada escolhido, o pedido e
+  identico ao de antes.
+- **No painel**: o "acabamento" no Criar (`MediaInput.jsx`, lembrado em
+  `localStorage.os_qualidade`), as duas caixas na receita do canal (a dos
+  emojis some com a legenda desligada), a caixa no modal de legenda de cada
+  corte (com emojis o Remotion e pulado: ele nao os desenha) e o
+  `CarregamentoDosCortes` embaixo da barra dos estagios, no projeto. As regras
+  puras moram em `lib/qualidade.js`, conferidas no `node` contra o motor
+  (`tests/test_painel_da_qualidade.py`).
 
 **O painel da 7.1** (`dashboard/src/pages/`, `lib/rota.js`, `lib/painel.js`):
 

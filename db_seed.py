@@ -26,7 +26,9 @@ from db_models import Template, Tenant, User
 #:
 #: **Ele NAO e mais o exemplo da secao 5, e a troca foi deliberada** (bloco
 #: 2.3). O exemplo de la referencia `logo.png`, `endcard.mp4` e `lofi_01.mp3`,
-#: que nao existem, e liga `cuts.removeSilence`, que ninguem implementa ainda.
+#: que nao existem, e liga `cuts.removeSilence` -- que so passou a existir na
+#: 7.2 (`silencios.py`), e mesmo agora nao e escolha para todo corte de toda
+#: instalacao: ligado no padrao, as pausas sairiam sem ninguem pedir.
 #: Como documentacao ele esta certo: mostra a forma do documento inteiro. Como
 #: linha semeada num banco que o painel vai listar, ele seria um template que
 #: promete o que nao faz -- e o usuario descobriria isso aplicando.

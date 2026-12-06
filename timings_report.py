@@ -48,8 +48,8 @@ ORDEM_DOS_SUBESTAGIOS = ("05_corte", "06_reenquadra",
                          # (22-set-2026); o tempo deles esta contido no do pai
                          "06_reenquadra/1_cenas", "06_reenquadra/2_estrategia",
                          "06_reenquadra/3_trajetoria", "06_reenquadra/4_ffmpeg",
-                         "06_marca_dagua", "06_hook_grounding", "06_gancho",
-                         "06_legenda")
+                         "06_marca_dagua", "06_silencios", "06_hook_grounding",
+                         "06_gancho", "06_legenda")
 
 #: Acima desta razao entre a soma dos estagios e a parede do job, a medida nao
 #: fecha. O caso real e o dado anterior a 16-set-2026: o laco de cortes somava

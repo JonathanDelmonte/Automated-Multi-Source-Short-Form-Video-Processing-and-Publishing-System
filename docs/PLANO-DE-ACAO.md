@@ -986,10 +986,13 @@ YouTube. Hoje são 100 envios por dia numa cota só de envio, e não os 6 que a
 Fase 3 calculou (1.600 unidades contra 10.000). O código segurava em 6 — errava
 para o lado de segurar — e a 7.3a passou a contar os 100.
 
-**Onde a Fase 7 está (1-out-2026):** a 7.1 e as etapas 7.3 a 7.10 estão feitas,
-cada uma com o "onde está" no plano da plataforma. Falta a 7.2 (a qualidade dos
-cortes), que espera a lista do autor, e o teste no PC dele, que ele pediu para
-fazer no final, tudo junto (`COMO-EXECUTAR.md`, Passos 8 a 18).
+**Onde a Fase 7 está (6-dez-2026):** as dez etapas estão feitas, cada uma com o
+"onde está" no plano da plataforma. A 7.2 (a qualidade dos cortes) entrou por
+último com o que o plano previa — tirar as pausas longas, emojis na legenda, o
+estilo e a IA escolhidos na criação, e o carregamento com a porcentagem de cada
+corte e o tempo estimado. Faltam a lista do autor, que entra na 7.2 quando
+chegar, e o teste no PC dele, que ele pediu para fazer no final, tudo junto
+(`COMO-EXECUTAR.md`, Passos 8 a 19).
 
 ---
 

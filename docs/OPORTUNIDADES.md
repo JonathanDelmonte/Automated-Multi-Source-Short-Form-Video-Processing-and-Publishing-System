@@ -204,7 +204,7 @@ Os buracos reais, que continuam sendo trabalho a fazer.
 | B2 | **`Publisher`** e seus drivers, com o `manual` como default | ~~nada~~ **feito na Fase 3** (15-set-2026): `publishers/`, `manual` com pacote do dia, `youtube-api` com quota, `aggregator`/`browser` como stub | ✅ |
 | B3 | **Diarização** no estágio 03 | não existe. O que há é `active_speaker.py`, que lê **movimento de boca em vídeo** — resolve "quem está falando agora na tela", não "quantas pessoas há e qual disse o quê" | pré-requisito de rubrica por falante |
 | B4 | **`safeArea`** do template (12% topo / 18% base) lido no render | **parcial**, e melhor do que parecia — ver abaixo | fiação da Fase 2 |
-| B5 | **`cuts.removeSilence`** | no spec, sem implementação | densidade do corte |
+| B5 | **`cuts.removeSilence`** | ~~no spec, sem implementação~~ **feito na 7.2** (6-dez-2026): `silencios.py` — a pausa entre falas encolhe para o `maxGapMs` (400 ms), só onde a transcrição e o áudio concordam que é silêncio; sai como um recorte do editor (`recut_*`) | ✅ |
 | B6 | **BGM com ducking sidechain** | no spec, sem implementação | — |
 | B7 | **Preview de 3 segundos** antes de queimar o render inteiro | não existe | economiza GPU e paciência |
 | B8 | **`metrics`** com retenção real realimentando a rubrica | tabela criada na Fase 0.5, vazia; nada coleta | **Fase 5, o fosso** |

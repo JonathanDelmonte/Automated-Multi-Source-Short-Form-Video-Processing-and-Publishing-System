@@ -12,6 +12,7 @@ class TestPadrao:
         assert r["fonte"]["tipo"] == "busca" and r["fonte"]["duracao"] == "longa"
         assert r["edicao"] == {"cortes_por_video": 5, "duracao_min": 20, "duracao_max": 60,
                                "layout": "auto", "legenda": True, "gancho": True,
+                               "remover_silencios": False, "emojis": False,
                                "template_id": None}
         assert r["ritmo"] == {"videos_por_dia": 1} and r["direitos"] is None
 

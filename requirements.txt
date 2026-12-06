@@ -6,10 +6,19 @@ torchvision==0.26.0
 tqdm==4.67.3
 yt-dlp
 faster-whisper==1.2.1
-py3langid==0.3.0
+# py3langid e mediapipe andam juntos (6-dez-2026): ver o comentario do mediapipe.
+py3langid==0.2.2
 google-genai==1.75.0
 python-dotenv==1.2.2
-mediapipe==0.10.14
+# O Google APAGOU do PyPI todo mediapipe ate o 0.10.14, que era o pino daqui
+# (e do upstream): o build da imagem e o instalador do ajudante passaram a
+# falhar com "no version of mediapipe==0.10.14". O 0.10.21 e o ultimo com a
+# API antiga, `mp.solutions.face_detection` -- a que o main.py usa, com o
+# modelo dentro do pacote --; do 0.10.30 em diante so ha a API de Tasks, que
+# pede o modelo num arquivo a parte. Todos os que sobraram com a API antiga
+# pedem numpy<2, e o py3langid 0.3.0 pede numpy>=2: dai o 0.2.2, com o mesmo
+# `classify`. Com isso o numpy fica no 1.26 e o OpenCV no 4.11.
+mediapipe==0.10.21
 
 fastapi==0.136.1
 uvicorn==0.46.0

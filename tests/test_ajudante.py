@@ -46,6 +46,16 @@ def test_as_versoes_do_windows_sao_as_do_docker():
         assert docker.get(nome) == linha, f"{nome}: Docker {docker.get(nome)!r} x Windows {linha!r}"
 
 
+def test_o_mediapipe_existe_e_tem_a_api_que_o_main_usa():
+    """O Google apagou do PyPI todo mediapipe ate o 0.10.14 (6-dez-2026), e a
+    API que o main.py usa (`mp.solutions.face_detection`) acaba no 0.10.21: do
+    0.10.30 em diante so ha a de Tasks. Fora dessa faixa, ou o build nao acha o
+    pacote, ou o motor nao importa -- e o CI daqui nao instala o mediapipe, so
+    o do Windows o veria."""
+    versao = _pinos(RAIZ / "requirements.txt")["mediapipe"].split("==", 1)[1]
+    assert (0, 10, 15) <= tuple(int(x) for x in versao.split(".")) <= (0, 10, 21), versao
+
+
 # --- o LLM falso responde no formato que o pipeline valida -------------------
 
 gemini_worker = pytest.importorskip("gemini_worker")

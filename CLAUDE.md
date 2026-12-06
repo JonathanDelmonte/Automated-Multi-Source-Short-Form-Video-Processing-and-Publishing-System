@@ -159,6 +159,18 @@ parecem arbitrarias no codigo estao justificadas la.
     `face_tracker.avisar_desligado()` imprime uma linha por job. Nao silenciar.
   - Os pesos so sao pre-baixados com `--build-arg YOLO=1`, mesmo padrao do
     `GPU=1`.
+  - **O pino e o `mediapipe==0.10.21`, e o numpy ficou no 1.26** (6-dez-2026).
+    O Google apagou do PyPI todo mediapipe ate o 0.10.14 (o pino herdado), e o
+    build da imagem e o instalador do ajudante quebraram sem ninguem mexer em
+    nada. A API antiga (`mp.solutions`, com o modelo dentro do pacote) acaba no
+    0.10.21; do 0.10.30 em diante so ha a de Tasks, que pede o modelo num
+    arquivo a parte -- e trocar de API seria trocar o detector que enquadra
+    todo corte. Os que sobraram com a API antiga pedem `numpy<2`, entao o
+    py3langid desceu para o 0.2.2 (o 0.3.0 pede numpy 2; o `classify` e o
+    mesmo) e o OpenCV veio junto para o 4.11. Conferido antes de trocar: o
+    detector acha os rostos e o idioma sai certo; o video de ponta a ponta do
+    `windows.yml` e a prova completa. **Nao voltar ao 0.10.14: ele nao existe
+    mais**, e um `reconstruir.bat` com ele morre no `pip install`.
 - **Cascata de LLM gratuita** (`llm_cascade.py`, Fase 0.4 concluida, ADR-004,
   ADR-005 e ADR-011). O detector de momentos atravessa Groq / Gemini e, quando
   os dois falham numa chamada, todo provedor gratuito que tiver chave (Qwen e

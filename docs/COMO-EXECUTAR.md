@@ -1805,6 +1805,14 @@ e as telas guardadas: são elas que dizem em que passo foi.
 
 ## Passo 19 — Qualidade dos cortes: pausas, emojis e o carregamento com número
 
+> **Esta atualização pede o `reconstruir.bat`, uma vez.** O `atualizar.bat` vai
+> parar dizendo que as dependências mudaram: o Google tirou do ar a versão do
+> MediaPipe (o detector de rostos) que o programa usava, e a imagem passa a
+> instalar a 0.10.21. São os ~40 minutos de sempre, só desta vez; até lá, o
+> programa que está rodando continua funcionando. No ajudante não há nada a
+> fazer: a atualização sozinha reinstala as dependências (a troca leva uns
+> minutos a mais).
+
 No **Criar**, embaixo do formato, há agora o **acabamento**:
 
 - **estilo da legenda**: os estilos prontos (o karaokê amarelo é o de sempre) e
@@ -1898,6 +1906,7 @@ desta etapa.
 | O celular aparece como "esperando autorizar" | o aviso de depuração USB não foi aceito no celular | destravar o celular, aceitar o aviso e marcar "sempre permitir" |
 | O ensaio diz que o ADBKeyBoard não está instalado | sem ele o motor não digita a legenda com acento e emoji | instalar o ADBKeyBoard no celular (Passo 18); a entrega funciona sem ele |
 | O carregamento não mostra o tempo estimado | este computador tem menos de 3 vídeos medidos do mesmo tipo (a série conta à parte) | processar mais vídeos; a tela diz quantos já foram (Passo 19) |
+| `reconstruir.bat` para em `No matching distribution found for mediapipe==0.10.14` | a pasta do projeto é de antes de 6-dez-2026, e o Google apagou essa versão do PyPI | `atualizar.bat` primeiro (ele traz a 0.10.21), depois o `reconstruir.bat` |
 
 ---
 

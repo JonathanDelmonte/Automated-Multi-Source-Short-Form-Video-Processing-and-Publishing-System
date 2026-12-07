@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { AppWindow, Bot, Gauge, Info, KeyRound, Shield, Timer, Users } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { AppWindow, Bell, Bot, Gauge, Info, KeyRound, Shield, Timer, Users } from 'lucide-react';
+import AvisosNoCelular from '../components/AvisosNoCelular';
 import CadastroDoAplicativo from '../components/CadastroDoAplicativo';
 import ChavesDeIA from '../components/ChavesDeIA';
 import McpConnectCard from '../components/McpConnectCard';
 import OndeVaiOTempo from '../components/OndeVaiOTempo';
 import PublicacoesTab from '../components/PublicacoesTab';
+import UsoELimites from '../components/UsoELimites';
 import Versoes from '../components/Versoes';
-import Pagina, { CabecalhoDaPagina, EmBreve, Secao } from '../components/ui/Pagina';
-import { apiFetch } from '../lib/api';
+import Pagina, { CabecalhoDaPagina, Secao } from '../components/ui/Pagina';
 import { usePainel } from '../lib/painel';
 import { hrefDe } from '../lib/rota';
 
@@ -23,48 +24,12 @@ const PARTES = [
   { id: 'chaves', rotulo: 'chaves de IA', icone: KeyRound },
   { id: 'aplicativos', rotulo: 'aplicativos', icone: AppWindow },
   { id: 'contas', rotulo: 'contas', icone: Users },
+  { id: 'avisos', rotulo: 'avisos no celular', icone: Bell },
   { id: 'uso', rotulo: 'uso e limites', icone: Gauge },
   { id: 'desempenho', rotulo: 'desempenho', icone: Timer },
   { id: 'agente', rotulo: 'agente de IA', icone: Bot },
   { id: 'versoes', rotulo: 'versões', icone: Info },
 ];
-
-function UsoELimites() {
-  const [quota, setQuota] = useState(undefined);
-  useEffect(() => {
-    let vivo = true;
-    (async () => {
-      try {
-        const res = await apiFetch('/api/contas');
-        const data = res.ok ? await res.json() : {};
-        if (vivo) setQuota(data.quota_youtube || null);
-      } catch {
-        if (vivo) setQuota(null);
-      }
-    })();
-    return () => { vivo = false; };
-  }, []);
-
-  return (
-    <>
-      {quota && (
-        <p className="text-sm text-ink2">
-          YouTube: <span className="text-ink">{quota.uploads_hoje}</span> de {quota.uploads_por_dia} envios hoje pela API.
-          <span className="text-muted"> A cota do Google recomeça à meia-noite do horário do Pacífico.</span>
-        </p>
-      )}
-      {/* Sem etapa: o plano pôs "uso e limites" nas Configurações sem data, e
-          o "etapa 7.3" que estava aqui ficou mentindo quando a 7.3 acabou. */}
-      <EmBreve
-        itens={[
-          'Quanto do limite diário de cada IA gratuita já foi usado hoje.',
-          'A cota de envios de cada cadastro de aplicativo do YouTube.',
-          'Quanto os projetos ocupam no disco deste computador.',
-        ]}
-      />
-    </>
-  );
-}
 
 export default function Configuracoes({ parte = null }) {
   const { apiKey, setApiKey } = usePainel();
@@ -115,6 +80,13 @@ export default function Configuracoes({ parte = null }) {
         </p>
         <PublicacoesTab secoes={['contas']} />
       </div>
+
+      {/* Os avisos no celular (7.11): o post que saiu, o que falhou, a conta que
+          precisa ser conectada de novo -- e o post perdido com o computador
+          desligado. */}
+      <Secao id="avisos" titulo="avisos no celular" icone={Bell}>
+        <AvisosNoCelular />
+      </Secao>
 
       <Secao id="uso" titulo="uso e limites" icone={Gauge}>
         <UsoELimites />

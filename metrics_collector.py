@@ -46,7 +46,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from publishers import quota
-from publishers.base import PublisherError
+from publishers.base import ConexaoVencida, PublisherError, marcar_vencida, vencida
 
 URL_TOKEN = "https://oauth2.googleapis.com/token"
 URL_VIDEOS = "https://www.googleapis.com/youtube/v3/videos"
@@ -81,21 +81,35 @@ def ref_de_leitura(handle: str, backend: str = "local") -> str:
     return REF_LEITURA.format(backend=backend, handle=handle or "conta")
 
 
-def credencial_de_leitura(handle: str) -> Optional[dict]:
-    """O segredo de leitura, ou None se ainda nao houver.
+def ref_e_credencial_de_leitura(handle: str) -> tuple:
+    """`(endereco, segredo)` da credencial de leitura, ou `(None, None)`.
 
     Tenta `local` (o que o "conectar para medir" grava) e depois `env`,
     na mesma ordem de preferencia do driver de publicacao.
     """
     import vault
     for backend in ("local", "env"):
+        ref = ref_de_leitura(handle, backend)
         try:
-            return vault.resolve(ref_de_leitura(handle, backend),
-                                 exigir=("client_id", "client_secret",
-                                         "refresh_token"))
+            return ref, vault.resolve(ref, exigir=("client_id", "client_secret",
+                                                   "refresh_token"))
         except vault.VaultError:
             continue
-    return None
+    return None, None
+
+
+def credencial_de_leitura(handle: str) -> Optional[dict]:
+    """O segredo de leitura, ou None se ainda nao houver."""
+    return ref_e_credencial_de_leitura(handle)[1]
+
+
+def situacao_de_leitura(handle: str) -> str:
+    """`conectado`, `vencido` (o Google recusou a credencial: conectar de
+    novo) ou `nao` -- sem rede, para a tela e para o coletor (7.11)."""
+    ref, segredo = ref_e_credencial_de_leitura(handle)
+    if segredo is None:
+        return "nao"
+    return "vencido" if vencida(ref, segredo) else "conectado"
 
 
 # --------------------------------------------------------------------------- #
@@ -167,6 +181,68 @@ def parse_estatisticas(payload: dict) -> dict:
             "comments": _inteiro(estat.get("commentCount"))}
 
 
+#: O estado do video que nao e "de pe" (`status.uploadStatus`), e a marca que
+#: ele vira em `publication_flags` (7.11). `processed` e `uploaded` estao de pe.
+_SITUACOES = {"rejected": "recusado", "deleted": "apagado", "failed": "falhou"}
+
+#: O motivo em portugues, para o aviso e para a tela. Os codigos sao os da API:
+#: `status.rejectionReason` (recusado) e `status.failureReason` (falhou).
+MOTIVOS = {
+    "claim": "reivindicado por outro dono de direitos",
+    "copyright": "direitos autorais",
+    "duplicate": "vídeo duplicado",
+    "inappropriate": "conteúdo impróprio",
+    "legal": "motivo legal",
+    "length": "longo demais",
+    "termsOfUse": "termos de uso",
+    "trademark": "marca registrada",
+    "uploaderAccountClosed": "a conta foi encerrada",
+    "uploaderAccountSuspended": "a conta foi suspensa",
+    "codec": "formato de vídeo não aceito",
+    "conversion": "a conversão do vídeo falhou",
+    "emptyFile": "arquivo vazio",
+    "invalidFile": "arquivo inválido",
+    "tooSmall": "arquivo pequeno demais",
+    "uploadAborted": "o envio foi interrompido",
+}
+
+
+def parse_situacao(payload: dict) -> Optional[dict]:
+    """O que o YouTube diz do video quando ele NAO esta de pe:
+    `{"kind": recusado|apagado|falhou|sumiu, "reason": <codigo> | None}`.
+
+    None quando esta de pe (processado, ou ainda subindo) e quando a resposta
+    nao diz -- uma resposta torta nao pode virar "seu video foi recusado". O
+    video que a consulta nao acha mais (lista vazia) `sumiu`: apagado, ou
+    tirado do ar."""
+    try:
+        itens = payload.get("items")
+    except AttributeError:
+        return None
+    if not isinstance(itens, list):
+        return None
+    if not itens:
+        return {"kind": "sumiu", "reason": None}
+    status = itens[0].get("status") if isinstance(itens[0], dict) else None
+    if not isinstance(status, dict):
+        return None
+    kind = _SITUACOES.get(status.get("uploadStatus"))
+    if kind is None:
+        return None
+    reason = status.get("rejectionReason" if kind == "recusado" else "failureReason")
+    return {"kind": kind, "reason": str(reason)[:64] if reason else None}
+
+
+def frase_da_situacao(kind: str, reason: Optional[str]) -> str:
+    """"recusado pelo YouTube: direitos autorais" -- para o aviso."""
+    motivo = MOTIVOS.get(reason or "", reason or "")
+    base = {"recusado": "recusado pelo YouTube", "apagado": "apagado no YouTube",
+            "falhou": "o YouTube não conseguiu processar o vídeo",
+            "sumiu": "o YouTube não acha mais o vídeo (apagado ou tirado do ar)"}.get(
+                kind, kind)
+    return f"{base}: {motivo}" if motivo else base
+
+
 #: As metricas pedidas ao relatorio do Analytics. Lidas pelo NOME da coluna,
 #: como a retencao sempre foi.
 METRICAS_DO_RELATORIO = ("averageViewPercentage", "averageViewDuration", "shares")
@@ -228,6 +304,11 @@ def _token_de_leitura(segredo: dict) -> str:
     })
     if resposta.status_code != 200:
         _TOKENS.pop(chave, None)
+        from publishers.youtube_api import conexao_recusada
+        if conexao_recusada(resposta.text):
+            raise ConexaoVencida(
+                "a conexao de medir do YouTube venceu ou foi revogada. "
+                "Conecte a conta para medir de novo.")
         raise PublisherError(
             f"o Google recusou o token de leitura ({resposta.status_code}). "
             "Conecte a conta para medir de novo.")
@@ -244,13 +325,16 @@ def _buscar_estatisticas(token: str, video_id: str) -> dict:
     import httpx
 
     quota.registrar_unidades(CUSTO_LIST)
+    # `status` junto: o mesmo pedido, a mesma unidade, e e ele que diz se o
+    # video foi recusado ou apagado (7.11).
     resposta = httpx.get(URL_VIDEOS, timeout=30.0,
                          headers={"Authorization": f"Bearer {token}"},
-                         params={"part": "statistics", "id": video_id})
+                         params={"part": "statistics,status", "id": video_id})
     if resposta.status_code != 200:
         raise PublisherError(f"videos.list respondeu {resposta.status_code}: "
                              f"{resposta.text[:200]}")
-    return parse_estatisticas(resposta.json() or {})
+    dados = resposta.json() or {}
+    return {**parse_estatisticas(dados), "situacao": parse_situacao(dados)}
 
 
 def _buscar_views(token: str, video_id: str) -> Optional[int]:
@@ -299,12 +383,24 @@ def medir(video_id: str, handle: str) -> dict:
     diferenca entre "ninguem assistiu" e "nao consegui perguntar" e a diferenca
     entre um dado e um dado falso.
     """
-    segredo = credencial_de_leitura(handle)
+    ref, segredo = ref_e_credencial_de_leitura(handle)
     if segredo is None:
         raise PublisherError(
             f"a conta {handle} do YouTube ainda nao esta conectada para MEDIR. "
             "Conecte pelo botao \"conectar para medir\" da conta -- o token de "
             "publicacao nao serve, e nao serve de proposito (escopo minimo).")
-    token = _token_de_leitura(segredo)
-    return {**_buscar_estatisticas(token, video_id),
-            **_buscar_relatorio(token, video_id)}
+    if vencida(ref, segredo):
+        raise ConexaoVencida("a conexao de medir do YouTube venceu. "
+                             "Conecte a conta para medir de novo.")
+    try:
+        token = _token_de_leitura(segredo)
+    except ConexaoVencida:
+        marcar_vencida(ref, segredo)
+        raise
+    estatisticas = _buscar_estatisticas(token, video_id)
+    if estatisticas.get("situacao"):
+        # O video nao esta de pe (recusado, apagado, sumiu): o relatorio nao
+        # tem o que dizer dele -- e pode responder erro, que levaria a marca
+        # junto. A marca e o que importa aqui (7.11).
+        return {**estatisticas, "retention_pct": None, "avg_watch_s": None, "shares": None}
+    return {**estatisticas, **_buscar_relatorio(token, video_id)}

@@ -95,6 +95,26 @@ def dia_do_youtube(agora: datetime | None = None) -> str:
         return agora.astimezone(timezone(timedelta(hours=-8))).strftime("%Y-%m-%d")
 
 
+def proximo_zero(agora: datetime | None = None) -> datetime:
+    """Quando a quota zera de novo: a proxima meia-noite no Pacifico, em UTC.
+
+    Com a MESMA queda de `dia_do_youtube` (UTC-8 fixo sem a base de fusos): as
+    duas tem de concordar, ou o aviso diria "zera as 5h" e o contador so
+    zeraria as 6h. A troca de horario nos EUA e as 2h, entao a meia-noite nunca
+    e ambigua."""
+    agora = agora or datetime.now(timezone.utc)
+    if agora.tzinfo is None:
+        agora = agora.replace(tzinfo=timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo
+        fuso = ZoneInfo("America/Los_Angeles")
+        agora.astimezone(fuso)
+    except Exception:
+        fuso = timezone(timedelta(hours=-8))
+    amanha = (agora.astimezone(fuso) + timedelta(days=1)).date()
+    return datetime(amanha.year, amanha.month, amanha.day, tzinfo=fuso).astimezone(timezone.utc)
+
+
 def _vazio() -> dict:
     return {"dia": dia_do_youtube(), "unidades": 0, "uploads": 0, "buscas": 0}
 
@@ -228,4 +248,7 @@ def estado() -> dict:
         "teto": teto_diario(),
         "usadas": unidades,
         "restante": max(0, teto_diario() - unidades),
+        # Quando as tres zeram (7.11): a tela e o aviso dizem a hora no
+        # relogio de quem usa, e nao "meia-noite no Pacifico".
+        "zera_em": proximo_zero().isoformat(),
     }

@@ -90,6 +90,28 @@ export function tiposQueFaltamNoPrograma(conta) {
   return (TIPOS_DE[plataforma] || []).filter((t) => !tem.includes(t));
 }
 
+// A credencial que a plataforma recusou (7.11): o motor manda
+// `publicar_vencido` / `medir_vencido` quando o YouTube ou o TikTok disseram
+// que ela venceu ou foi revogada. O botão vira "conectar de novo", e a tela diz
+// o que acontece até lá -- também onde o botão não aparece (cadastro faltando,
+// painel aberto de outro aparelho). O Instagram tem o dele, no token colado.
+export function tiposVencidos(conta) {
+  const conexao = conta?.conexao || {};
+  return tiposDaConta(conta).filter((t) => !conexao[t] && conexao[`${t}_vencido`] === true);
+}
+
+const VENCIDO = {
+  publicar: 'O {nome} recusou a autorização de publicar: ela venceu ou foi revogada. Até conectar de novo, '
+    + 'os posts desta conta vão para a fila manual, e nada se perde.',
+  medir: 'O {nome} recusou a autorização de medir. Até conectar de novo, os números desta conta não '
+    + 'entram nas análises.',
+};
+
+export function fraseDoVencido(tipo, nome) {
+  const texto = VENCIDO[tipo];
+  return texto ? texto.replace('{nome}', nome || 'a plataforma') : null;
+}
+
 // O Instagram mede por token colado; o motor diz se sabe recebê-lo.
 export function aceitaToken(conta) {
   return conta?.platform === 'instagram' && conta?.conexao?.token === true;

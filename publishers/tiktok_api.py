@@ -32,8 +32,9 @@ import os
 import time
 from typing import Optional
 
-from .base import (Account, Cost, PostMeta, PublishOptions, PublishResult,
-                   Publisher, PublisherError, RenderedClip)
+from .base import (Account, ConexaoVencida, Cost, PostMeta, PublishOptions,
+                   PublishResult, Publisher, PublisherError, RenderedClip,
+                   marcar_vencida, vencida)
 
 TOKEN = "https://open.tiktokapis.com/v2/oauth/token/"
 CREATOR_INFO = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
@@ -185,6 +186,8 @@ _FRASES = {
         "O TikTok bloqueou esta conta de postar.",
     "access_token_invalid":
         "A conexao com o TikTok venceu. Conecte a conta de novo.",
+    "invalid_grant":
+        "A conexao com o TikTok venceu ou foi revogada. Conecte a conta de novo.",
     "scope_not_authorized":
         "A conexao com o TikTok nao tem permissao de postar. Conecte a conta de novo.",
     "rate_limit_exceeded":
@@ -192,6 +195,11 @@ _FRASES = {
     "privacy_level_option_mismatch":
         "O TikTok nao aceitou a privacidade pedida para esta conta.",
 }
+
+
+#: Os codigos que so conectar de novo resolve (7.11): viram `ConexaoVencida`,
+#: e a conta passa a ser da fila manual ate a pessoa conectar.
+_CONEXAO_VENCIDA = ("access_token_invalid", "invalid_grant", "scope_not_authorized")
 
 
 def erro_do_tiktok(status: int, dados: dict) -> PublisherError:
@@ -205,6 +213,8 @@ def erro_do_tiktok(status: int, dados: dict) -> PublisherError:
     elif isinstance(erro, str):          # o endpoint de token responde assim
         codigo = erro
         mensagem = (dados or {}).get("error_description") or ""
+    if codigo in _CONEXAO_VENCIDA:
+        return ConexaoVencida(_FRASES[codigo])
     if codigo in _FRASES:
         return PublisherError(_FRASES[codigo])
     return PublisherError(f"o TikTok respondeu {status}: {codigo or 'erro'} {mensagem}".strip())
@@ -277,7 +287,8 @@ class TikTokApiPublisher(Publisher):
         if account.platform != "tiktok":
             return False
         import vault
-        return vault.existe(ref_de(account), CAMPOS)
+        # A credencial que o TikTok ja recusou nao volta sozinha (7.11).
+        return vault.existe(ref_de(account), CAMPOS) and not vencida(ref_de(account))
 
     def capability(self, account: Account) -> str:
         if not self.disponivel(account):
@@ -301,11 +312,26 @@ class TikTokApiPublisher(Publisher):
 
         import vault
         ref = ref_de(account)
-        segredo = vault.resolve(ref, exigir=CAMPOS)
+        em_uso = dict(vault.resolve(ref, exigir=CAMPOS))
+        try:
+            return self._publicar(clip, meta, opts, account, ref, em_uso, tamanho)
+        except ConexaoVencida:
+            # Marca a credencial que o TikTok recusou: a do comeco, ou a que o
+            # proprio driver gravou ao renovar (o TikTok troca o refresh token,
+            # e `_publicar` acompanha a troca em `em_uso`). Nao relida do cofre:
+            # se a pessoa conectou de novo no meio, o cofre ja tem a conexao
+            # NOVA, e `marcar_vencida` so a deixa em paz se receber a recusada.
+            marcar_vencida(ref, em_uso)
+            raise
+
+    def _publicar(self, clip: RenderedClip, meta: PostMeta, opts: PublishOptions,
+                  account: Account, ref: str, segredo: dict, tamanho: int) -> PublishResult:
+        import vault
         tokens = renovar(segredo)
         if tokens.get("refresh_token") and tokens["refresh_token"] != segredo["refresh_token"]:
             # O TikTok trocou o refresh token: o velho pode deixar de valer.
             vault.gravar(ref, {**segredo, "refresh_token": tokens["refresh_token"]})
+            segredo["refresh_token"] = tokens["refresh_token"]
         token = tokens["access_token"]
 
         info = (_pedir(CREATOR_INFO, token=token, json={}).get("data") or {})
@@ -321,17 +347,24 @@ class TikTokApiPublisher(Publisher):
         publish_id, destino = inicio.get("publish_id"), inicio.get("upload_url")
         if not publish_id or not destino:
             raise PublisherError("o TikTok aceitou o pedido e nao mandou para onde enviar")
-        for de, ate in pedacos(tamanho):
-            _enviar_pedaco(destino, clip.path, de, ate, tamanho)
+        try:
+            for de, ate in pedacos(tamanho):
+                _enviar_pedaco(destino, clip.path, de, ate, tamanho)
 
-        prazo = time.monotonic() + ESPERA_DO_PROCESSAMENTO_S
-        situacao, dados = "PROCESSING_UPLOAD", {}
-        while time.monotonic() < prazo:
-            dados = _pedir(STATUS, token=token, json={"publish_id": publish_id}).get("data") or {}
-            situacao = dados.get("status") or ""
-            if situacao in ("PUBLISH_COMPLETE", "FAILED"):
-                break
-            time.sleep(INTERVALO_DO_STATUS_S)
+            prazo = time.monotonic() + ESPERA_DO_PROCESSAMENTO_S
+            situacao, dados = "PROCESSING_UPLOAD", {}
+            while time.monotonic() < prazo:
+                dados = _pedir(STATUS, token=token,
+                               json={"publish_id": publish_id}).get("data") or {}
+                situacao = dados.get("status") or ""
+                if situacao in ("PUBLISH_COMPLETE", "FAILED"):
+                    break
+                time.sleep(INTERVALO_DO_STATUS_S)
+        except ConexaoVencida as e:
+            # O post ja existe no TikTok: mandar o corte para a fila manual
+            # agora poderia fazer a pessoa posta-lo duas vezes.
+            e.nada_enviado = False
+            raise
         if situacao == "FAILED":
             raise PublisherError(f"o TikTok nao publicou: {dados.get('fail_reason') or 'sem motivo'}")
 

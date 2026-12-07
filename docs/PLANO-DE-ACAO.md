@@ -17,7 +17,7 @@ e *onde o plano original precisava de ajuste*.
 |---|---|
 | Repositório | fork do `openshorts` incorporado — 420 commits do upstream + planejamento |
 | Licença | MIT limpo. `cloud/` removido (ADR-001) |
-| Fase | **Fases 0 a 4 completas, e a 4 foi verificada em execução real** (16-set-2026, vídeo de 10 min, na máquina do autor). O pipeline ingere de seis fontes, aplica template, publica (manual ou YouTube) e agenda; a instalação tem dono e isola tenants. **Fase 5 em andamento.** Item aberto com prioridade: a execução é lenta demais — ver abaixo. **Fase 6 (no ar) começou em 24-set-2026**: o painel está no Cloudflare, e o ajudante (instalador para Windows, sem Docker, que se atualiza sozinho) passou no Windows do GitHub; falta o teste no PC do autor. **Fase 7 (a plataforma organizada por canal) aprovada em 26-set-2026, 7.1 em curso**: `docs/PLANO-DA-PLATAFORMA.md` |
+| Fase | **Fases 0 a 4 completas, e a 4 foi verificada em execução real** (16-set-2026, vídeo de 10 min, na máquina do autor). O pipeline ingere de seis fontes, aplica template, publica e agenda; a instalação tem dono e isola tenants. **Fase 5 em andamento** (é contínua). A lentidão, que era o item aberto com prioridade, foi atacada em sete rodadas medidas (16 a 24-set-2026): o mesmo vídeo de 10 min caiu de ~20 min para 165 s — ver abaixo. **Fase 6 (no ar) desde 24-set-2026**: o painel está no Cloudflare, e o ajudante (instalador para Windows, sem Docker, que se atualiza sozinho) passou no Windows do GitHub; falta o teste no PC do autor. **Fase 7 (a plataforma organizada por canal)**: as dez etapas do plano e a 7.11 (avisos no celular, saúde das contas e uso) estão feitas, a última em 7-dez-2026; faltam a lista do autor para a 7.2 e o teste no PC dele, no final — `docs/PLANO-DA-PLATAFORMA.md` |
 
 Ambiente local verificado: Python 3.11.15, Node 22, Docker 29.3, PostgreSQL 16,
 Redis 7, `uv`, `poetry`. **`ffmpeg`, `ffprobe` e `yt-dlp` ausentes** — vêm na imagem
@@ -455,7 +455,7 @@ em silêncio e o bug aparece no deploy.
 
 ## Fases 1 a 5 — ajustes sobre o §9
 
-### Fase 1 — camada de ingestão · 1–2 semanas · ◀ EM CURSO
+### Fase 1 — camada de ingestão · 1–2 semanas · ✅ COMPLETA
 
 Conforme o §9, com duas adições:
 
@@ -952,7 +952,7 @@ Baixando pela internet de casa, a pergunta nem existe.
 | Bloco | O que é | Situação |
 |---|---|---|
 | 6.1 | O painel publicado no Cloudflare, atualizado a cada envio para a `main`, falando com `localhost:8000`. O servidor passou a responder só a ele e às páginas da própria máquina (`origens.py`) | ✅ no ar desde 24-set-2026: `https://virtu-clips.zirtuno.workers.dev` |
-| 6.2 | **O ajudante** no Windows: um instalador `.exe` de um clique, sem Docker, que detecta placa ou processador, atualiza sozinho e fica como ícone perto do relógio. Só em 127.0.0.1 (porta 8001, a 8000 é do Docker), e pedido que altera algo só de página autorizada. Decisões no ADR-012 | 🟡 pronto e provado no Windows do GitHub (instala sem janela, processa um vídeo, troca de versão e volta de uma quebrada, desinstala guardando os projetos, e instala como usuário comum — o caso do erro 448 do primeiro teste no PC do autor, que levou o Python para dentro do instalador). **Falta:** o teste no PC do autor (placa, YouTube, ícone, SmartScreen — roteiro no `COMO-EXECUTAR.md`) e uma forma simples de a pessoa pôr a chave de IA. O pareamento ficou para depois: a origem estrita já fecha o formulário de outro site |
+| 6.2 | **O ajudante** no Windows: um instalador `.exe` de um clique, sem Docker, que detecta placa ou processador, atualiza sozinho e fica como ícone perto do relógio. Só em 127.0.0.1 (porta 8001, a 8000 é do Docker), e pedido que altera algo só de página autorizada. Decisões no ADR-012 | 🟡 pronto e provado no Windows do GitHub (instala sem janela, processa um vídeo, troca de versão e volta de uma quebrada, desinstala guardando os projetos, e instala como usuário comum — o caso do erro 448 do primeiro teste no PC do autor, que levou o Python para dentro do instalador). **Falta:** o teste no PC do autor (placa, YouTube, ícone, SmartScreen — roteiro no `COMO-EXECUTAR.md`). A chave de IA já se cola nas Configurações do site, sem editar arquivo (25-set-2026). O pareamento ficou para depois: a origem estrita já fecha o formulário de outro site |
 | 6.3 | "Usar na nuvem" nas configurações: o processamento vai para a Modal (US$ 30/mês de crédito grátis, sem cartão), com teto mensal. **O download continua local** e o arquivo sobe para lá — pelo mesmo motivo do YouTube | a fazer |
 | 6.4 | O ajudante no Mac e no Linux | a fazer |
 
@@ -986,13 +986,16 @@ YouTube. Hoje são 100 envios por dia numa cota só de envio, e não os 6 que a
 Fase 3 calculou (1.600 unidades contra 10.000). O código segurava em 6 — errava
 para o lado de segurar — e a 7.3a passou a contar os 100.
 
-**Onde a Fase 7 está (6-dez-2026):** as dez etapas estão feitas, cada uma com o
+**Onde a Fase 7 está (7-dez-2026):** as dez etapas estão feitas, cada uma com o
 "onde está" no plano da plataforma. A 7.2 (a qualidade dos cortes) entrou por
-último com o que o plano previa — tirar as pausas longas, emojis na legenda, o
-estilo e a IA escolhidos na criação, e o carregamento com a porcentagem de cada
-corte e o tempo estimado. Faltam a lista do autor, que entra na 7.2 quando
-chegar, e o teste no PC dele, que ele pediu para fazer no final, tudo junto
-(`COMO-EXECUTAR.md`, Passos 8 a 19).
+último entre elas, com o que o plano previa — tirar as pausas longas, emojis na
+legenda, o estilo e a IA escolhidos na criação, e o carregamento com a
+porcentagem de cada corte e o tempo estimado. Depois veio a 7.11: as três
+funções essenciais que tinham lugar marcado e ficaram para trás — os avisos no
+celular (pelo ntfy, ADR-017, com o aviso que chega com o PC desligado), a saúde
+das contas e os números de uso e limites. Faltam a lista do autor, que entra na
+7.2 quando chegar, e o teste no PC dele, que ele pediu para fazer no final, tudo
+junto (`COMO-EXECUTAR.md`, Passos 8 a 20).
 
 ---
 
@@ -1035,6 +1038,6 @@ sobre o `clippyme` economiza na Fase 2.
 | `docs/COMO-EXECUTAR.md` | passo a passo para fechar as três execuções pendentes na sua máquina |
 | `docs/PLANO-TECNICO.md` | documento de origem, v2 — o *que* e o *porquê*. Preservado íntegro. |
 | `docs/AUDITORIA-VERIFICACAO.md` | o que a verificação confirmou e o que divergiu, com fontes |
-| `docs/DECISOES.md` | ADR-001 a 012 — decisões travadas e o que faria revê-las |
+| `docs/DECISOES.md` | ADR-001 a 017 — decisões travadas e o que faria revê-las |
 | `docs/PLANO-DE-ACAO.md` | este — ordem de execução e critérios de pronto |
 | `docs/PLANO-DA-PLATAFORMA.md` | Fase 7 em diante: a plataforma organizada por canal |

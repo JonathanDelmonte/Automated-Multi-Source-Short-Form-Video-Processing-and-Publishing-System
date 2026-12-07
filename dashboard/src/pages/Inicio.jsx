@@ -1,18 +1,21 @@
 import React, { useState } from 'react';
 import { ArrowRight, CalendarDays, Image, Plus, Scissors } from 'lucide-react';
 import AutomacaoNoInicio from '../components/automacao/AutomacaoNoInicio';
+import AvisosRecentes from '../components/AvisosRecentes';
 import CartaoDoCanal from '../components/CartaoDoCanal';
 import NumerosDoDia from '../components/analises/NumerosDoDia';
 import PrimeirosPassos from '../components/PrimeirosPassos';
 import ProjectsList from '../components/ProjectsList';
+import SaudeNoInicio from '../components/SaudeNoInicio';
 import Pagina, { CabecalhoDaPagina } from '../components/ui/Pagina';
 import { SituacaoDosCanais } from './Canais';
 import { usePainel } from '../lib/painel';
 import { hrefDe, ir } from '../lib/rota';
 
 // Início (etapa 7.1): os canais, a automação (7.5: o que espera a sua
-// aprovação e o que cada receita está fazendo), os números do dia (7.4), o que
-// está em andamento e o próximo passo.
+// aprovação e o que cada receita está fazendo), as contas que pedem alguém
+// (7.11), os números do dia (7.4), os avisos recentes (7.11), o que está em
+// andamento e o próximo passo.
 // Para quem chega pela primeira vez, os primeiros passos vêm antes de tudo;
 // eles somem sozinhos quando os quatro estão feitos, ou quando a pessoa manda.
 
@@ -97,7 +100,11 @@ export default function Inicio() {
 
       <AutomacaoNoInicio />
 
+      <SaudeNoInicio />
+
       <NumerosDoDia />
+
+      <AvisosRecentes />
 
       <ProjectsList
         titulo="recentes"

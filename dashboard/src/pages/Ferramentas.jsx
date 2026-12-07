@@ -2,36 +2,37 @@ import React, { useState } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, Image, Search, Wand2 } from 'lucide-react';
 import ThumbnailStudio from '../components/ThumbnailStudio';
 import AvatarDoCanal from '../components/ui/AvatarDoCanal';
-import Pagina, { CabecalhoDaPagina, EmBreve } from '../components/ui/Pagina';
+import Pagina, { CabecalhoDaPagina } from '../components/ui/Pagina';
 import { enviarVideo } from '../lib/processar';
 import { usePainel } from '../lib/painel';
 import { hrefDe, ir } from '../lib/rota';
 
 // Ferramentas (etapa 7.1): o que se usa de vez em quando, fora do fluxo de um
-// canal. Hoje, o YouTube Studio (títulos e miniaturas), que o autor pediu para
-// manter; o resto tem o lugar marcado.
+// canal. O YouTube Studio (títulos e miniaturas), que o autor pediu para
+// manter, e o caminho até as duas ferramentas que moram no canal: a busca com
+// licença livre (7.5) e o estilo dos vídeos de IA (7.7).
 
-// A busca com licença livre chegou na 7.5 DENTRO da receita de cada canal: é
-// o tema do canal que diz o que procurar, e é o canal que corta e posta. Aqui
-// fica o caminho até ela, e não uma segunda busca solta.
-function BuscaComLicenca() {
+// Um cartão que leva a uma aba de cada canal. A busca com licença livre chegou
+// na 7.5 DENTRO da receita de cada canal: é o tema do canal que diz o que
+// procurar, e é o canal que corta e posta. O estilo de criação, na 7.7, na aba
+// Criar: ele é do canal, e quem o escolhe é a pessoa. Aqui fica o caminho até
+// eles, e não uma segunda ferramenta solta.
+function NoCanal({ icone, titulo, aba, dataFerramenta, children }) {
+  const Icone = icone;
   const { canais } = usePainel();
   const lista = canais.canais || [];
   return (
-    <div className="card p-5 space-y-3 min-w-0">
+    <div className="card p-5 space-y-3 min-w-0" data-ferramenta={dataFerramenta}>
       <p className="flex items-center gap-2 text-ink font-medium">
-        <Search size={16} className="shrink-0" /> Busca de vídeos com licença livre
+        <Icone size={16} className="shrink-0" /> {titulo}
       </p>
-      <p className="text-muted text-[13px] leading-snug">
-        Mora na receita de cada canal, na aba Automação: acha vídeos pelo tema do canal, confere a licença
-        Creative Commons vídeo a vídeo e põe o crédito do autor na descrição de cada post.
-      </p>
+      <p className="text-muted text-[13px] leading-snug">{children}</p>
       {lista.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {lista.map((c) => (
             // Sem o `btn-quiet`: ele põe tudo em minúsculas, e o nome do canal
             // (e o monograma do avatar) é escrito como a pessoa escreveu.
-            <a key={c.id} href={hrefDe(`/canais/${c.id}/automacao`)}
+            <a key={c.id} href={hrefDe(`/canais/${c.id}/${aba}`)}
                className="inline-flex items-center gap-1.5 min-w-0 max-w-full px-2.5 py-1 rounded-full border border-rule text-xs text-ink2 hover:text-ink hover:border-rule2 transition-colors">
               <AvatarDoCanal canal={c} size={16} /> <span className="truncate">{c.name}</span>
             </a>
@@ -113,11 +114,14 @@ export default function Ferramentas({ ferramenta = null }) {
       </a>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <BuscaComLicenca />
-        <EmBreve etapa="7.7" titulo="Estilos de criação">
-          <p className="flex gap-2"><Wand2 size={15} className="shrink-0 mt-0.5" />
-            Montar e salvar o estilo dos vídeos de IA de um canal: traço, cores, voz e ritmo.</p>
-        </EmBreve>
+        <NoCanal icone={Search} titulo="Busca de vídeos com licença livre" aba="automacao" dataFerramenta="busca">
+          Mora na receita de cada canal, na aba Automação: acha vídeos pelo tema do canal, confere a licença
+          Creative Commons vídeo a vídeo e põe o crédito do autor na descrição de cada post.
+        </NoCanal>
+        <NoCanal icone={Wand2} titulo="Estilos de criação" aba="criar" dataFerramenta="estilos">
+          Mora na aba Criar de cada canal: o traço, as cores, a voz, a legenda e os personagens dos vídeos
+          de IA. Fica salvo no canal, e quem escolhe é você — o estilo nunca é deduzido do nicho.
+        </NoCanal>
       </div>
     </Pagina>
   );

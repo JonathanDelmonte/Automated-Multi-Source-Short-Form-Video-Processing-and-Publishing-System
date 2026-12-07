@@ -49,9 +49,10 @@ from typing import Optional
 # de la deixa o atributo posto para todo mundo.
 from . import pacote, quota
 from .aggregator import AggregatorPublisher
-from .base import (CAPABILITIES, DRIVER_IDS, Account, AparelhoDaConta, Cost,
-                   DriverDesligado, PostMeta, PublishOptions, PublishResult,
-                   Publisher, PublisherError, QuotaEsgotada, RenderedClip)
+from .base import (CAPABILITIES, DRIVER_IDS, Account, AparelhoDaConta, ConexaoVencida,
+                   Cost, DriverDesligado, PostMeta, PublishOptions, PublishResult,
+                   Publisher, PublisherError, QuotaEsgotada, RenderedClip,
+                   marcar_vencida, vencida)
 from .aparelho import AparelhoAutoPublisher, AparelhoPublisher
 from .browser import BrowserPublisher
 from .manual import ManualPublisher
@@ -85,11 +86,12 @@ REGISTRY: tuple[type[Publisher], ...] = (
 )
 
 __all__ = [
-    "Account", "AparelhoDaConta", "CAPABILITIES", "Cost", "DRIVER_IDS", "DriverDesligado",
-    "PostMeta", "PublishOptions", "PublishResult", "Publisher",
+    "Account", "AparelhoDaConta", "CAPABILITIES", "ConexaoVencida", "Cost", "DRIVER_IDS",
+    "DriverDesligado", "PostMeta", "PublishOptions", "PublishResult", "Publisher",
     "PublisherError", "QuotaEsgotada", "REGISTRY", "RenderedClip",
     "RISCO_MAXIMO_AUTOMATICO", "capabilities_de", "consentiu", "driver_por_id",
-    "driver_ids", "entra_na_cascata", "pacote", "quota", "resolve",
+    "driver_ids", "entra_na_cascata", "marcar_vencida", "pacote", "quota", "resolve",
+    "vencida",
 ]
 
 

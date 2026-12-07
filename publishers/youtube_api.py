@@ -32,9 +32,9 @@ import re
 import time
 
 from . import quota
-from .base import (Account, Cost, PostMeta, PublishOptions, PublishResult,
-                   Publisher, PublisherError, QuotaEsgotada, RenderedClip,
-                   com_credito)
+from .base import (Account, ConexaoVencida, Cost, PostMeta, PublishOptions,
+                   PublishResult, Publisher, PublisherError, QuotaEsgotada,
+                   RenderedClip, com_credito, marcar_vencida, vencida)
 
 URL_TOKEN = "https://oauth2.googleapis.com/token"
 URL_UPLOAD = ("https://www.googleapis.com/upload/youtube/v3/videos"
@@ -135,6 +135,19 @@ def corpo_do_video(meta: PostMeta, opts: PublishOptions) -> dict:
     return corpo
 
 
+def conexao_recusada(texto: str) -> bool:
+    """O Google recusou o refresh token (`invalid_grant`): venceu, foi
+    revogado, ou a senha da conta mudou. So conectar de novo resolve.
+
+    Com o app em "Teste" na tela de consentimento isso acontece a cada 7 dias
+    -- o motivo de o cadastro mandar por o app "Em produção"."""
+    try:
+        dados = json.loads(texto or "{}")
+    except ValueError:
+        return "invalid_grant" in (texto or "")
+    return isinstance(dados, dict) and dados.get("error") == "invalid_grant"
+
+
 def erro_da_resposta(status: int, texto: str) -> Exception:
     """Traduz a resposta da API na excecao certa.
 
@@ -171,6 +184,10 @@ def _token_de_acesso(segredo: dict) -> str:
     if resposta.status_code != 200:
         # A resposta de erro do OAuth nao carrega o segredo, so o motivo
         # (`invalid_grant`), entao pode ir para a mensagem.
+        if conexao_recusada(resposta.text):
+            raise ConexaoVencida(
+                "a conexao com o YouTube venceu ou foi revogada (invalid_grant). "
+                "Conecte a conta de novo; ate la, os posts dela vao para a fila manual.")
         raise erro_da_resposta(resposta.status_code, resposta.text)
     token = (resposta.json() or {}).get("access_token")
     if not token:
@@ -312,6 +329,10 @@ class YouTubeApiPublisher(Publisher):
         if not vault.existe(ref_de(account),
                             ("client_id", "client_secret", "refresh_token")):
             return False
+        # A credencial que o Google ja recusou nao volta a valer sozinha: ate
+        # conectar de novo, a conta e da fila manual (7.11).
+        if vencida(ref_de(account)):
+            return False
         return quota.cabe()
 
     def capability(self, account: Account) -> str:
@@ -321,7 +342,7 @@ class YouTubeApiPublisher(Publisher):
         if not vault.existe(ref_de(account),
                             ("client_id", "client_secret", "refresh_token")):
             return "none"
-        if not quota.cabe():
+        if vencida(ref_de(account)) or not quota.cabe():
             return "none"
         # Um app OAuth que ainda nao passou pela verificacao do Google sobe
         # video trancado em privado. Nao da para saber isso antes de tentar,
@@ -353,13 +374,19 @@ class YouTubeApiPublisher(Publisher):
                                  detail=f"dry-run: {json.dumps(corpo, ensure_ascii=False)}")
 
         segredo = self._segredo(account)
+        # O token vem do Google, e nao do YouTube: pedir um nao gasta cota. Por
+        # isso antes do debito -- uma conexao vencida nao pode custar um envio.
+        try:
+            token = _token_de_acesso(segredo)
+        except ConexaoVencida:
+            marcar_vencida(ref_de(account), segredo)
+            raise
         # Debita ANTES de chamar: o YouTube cobra a quota quando aceita a
         # requisicao, e um upload que morre no meio ja gastou o envio. Contar
         # so no sucesso deixaria o contador abaixo da verdade justamente no dia
         # ruim, que e quando ele precisa estar certo.
         quota.registrar_upload()
 
-        token = _token_de_acesso(segredo)
         destino = _abrir_sessao(token, corpo, os.path.getsize(clip.path))
         resposta = _enviar_arquivo(destino, clip.path)
 

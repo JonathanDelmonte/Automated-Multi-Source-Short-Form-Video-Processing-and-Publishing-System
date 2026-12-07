@@ -280,6 +280,57 @@ class TestDriver:
         assert segredo["refresh_token"] == "R-2"
         assert segredo["client_key"] == "sbawabcdef123456"
 
+    def test_a_recusa_na_renovacao_marca_a_conexao(self, ambiente, monkeypatch, rede):
+        """`invalid_grant`: so conectar de novo resolve. A conta sai da cascata
+        (fila manual) em vez de falhar a cada hora marcada."""
+        _conectada()
+
+        def recusa(segredo):
+            raise T.erro_do_tiktok(400, {"error": "invalid_grant", "error_description": "x"})
+
+        monkeypatch.setattr(T, "renovar", recusa)
+        with pytest.raises(publishers.ConexaoVencida):
+            T.TikTokApiPublisher().publish(_corte(ambiente), PostMeta(title="t"),
+                                           PublishOptions(), conta())
+        assert publishers.vencida("vault://local/tiktok/@canalinfantil") is True
+        assert T.TikTokApiPublisher().disponivel(conta()) is False
+
+    def test_a_recusa_depois_de_renovar_marca_o_token_novo(self, ambiente, monkeypatch, rede):
+        """O TikTok trocou o refresh token e depois recusou: o cofre fica com o
+        novo, marcado -- e nunca volta ao velho, que ja nao vale."""
+        _conectada()
+        rede.novo_refresh = "R-2"
+
+        def recusa(url, **kw):
+            raise T.erro_do_tiktok(401, {"error": {"code": "access_token_invalid", "message": "x"}})
+
+        monkeypatch.setattr(T, "_pedir", recusa)
+        with pytest.raises(publishers.ConexaoVencida):
+            T.TikTokApiPublisher().publish(_corte(ambiente), PostMeta(title="t"),
+                                           PublishOptions(), conta())
+        segredo = vault.resolve("vault://local/tiktok/@canalinfantil")
+        assert segredo["refresh_token"] == "R-2"
+        assert segredo["vencido"] == "1"
+
+    def test_conectar_de_novo_durante_a_recusa_nao_marca_a_conexao_nova(
+            self, ambiente, monkeypatch, rede):
+        """A recusa chega depois de uma ida ao TikTok. Se nesse meio a pessoa
+        conectou de novo, a conexao nova fica como esta."""
+        _conectada()
+        ref = "vault://local/tiktok/@canalinfantil"
+        nova = {**vault.resolve(ref), "refresh_token": "R-9"}
+
+        def recusa_enquanto_reconecta(segredo):
+            vault.gravar(ref, nova)
+            raise T.erro_do_tiktok(400, {"error": "invalid_grant", "error_description": "x"})
+
+        monkeypatch.setattr(T, "renovar", recusa_enquanto_reconecta)
+        with pytest.raises(publishers.ConexaoVencida):
+            T.TikTokApiPublisher().publish(_corte(ambiente), PostMeta(title="t"),
+                                           PublishOptions(), conta())
+        assert vault.resolve(ref) == nova
+        assert publishers.vencida(ref) is False
+
     def test_corte_mais_longo_que_a_conta_aceita(self, ambiente, rede):
         _conectada()
         rede.maximo = 20

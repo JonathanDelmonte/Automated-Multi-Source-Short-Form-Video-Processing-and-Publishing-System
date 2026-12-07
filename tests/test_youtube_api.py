@@ -472,12 +472,113 @@ class TestPublish:
         def explode(*a, **kw):
             raise PublisherError("a rede caiu no meio")
 
-        monkeypatch.setattr(youtube_api, "_token_de_acesso", explode)
+        monkeypatch.setattr(youtube_api, "_token_de_acesso", lambda s: "tok")
+        monkeypatch.setattr(youtube_api, "_abrir_sessao", explode)
         with pytest.raises(PublisherError):
             YouTubeApiPublisher().publish(
                 RenderedClip(path=str(arquivo), job_id="j", index=0),
                 PostMeta(title="T"), PublishOptions(), conta())
         assert quota.uploads_hoje() == 1
+
+    def test_a_conexao_vencida_nao_gasta_envio_e_marca_a_conta(
+            self, credenciado, tmp_path, monkeypatch):
+        """O token vem do Google, nao do YouTube: pedir um nao gasta cota. Por
+        isso o pedido vem ANTES do debito -- e a conexao que o Google recusou
+        (`invalid_grant`) fica marcada, e a conta vai para a fila manual ate
+        conectar de novo (7.11)."""
+        from publishers import youtube_api
+
+        arquivo = tmp_path / "c.mp4"
+        arquivo.write_bytes(b"x" * 10)
+
+        class Resposta:
+            status_code = 400
+            text = '{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}'
+
+        monkeypatch.setattr("httpx.post", lambda *a, **kw: Resposta())
+        publicador = YouTubeApiPublisher()
+        assert publicador.disponivel(conta()) is True
+        with pytest.raises(publishers.ConexaoVencida) as erro:
+            publicador.publish(RenderedClip(path=str(arquivo), job_id="j", index=0),
+                               PostMeta(title="T"), PublishOptions(), conta())
+        assert erro.value.nada_enviado is True
+        assert quota.uploads_hoje() == 0
+        assert publicador.disponivel(conta()) is False
+        assert publicador.capability(conta()) == "none"
+        # E a cascata leva a conta para a fila manual.
+        assert publishers.resolve("youtube", conta()).id == "manual"
+
+    def test_outro_erro_do_token_nao_marca_a_conta(self, credenciado, tmp_path, monkeypatch):
+        """So o `invalid_grant` diz que a conexao acabou. Um 500 do Google e o
+        Google fora do ar: a conta continua conectada."""
+        from publishers import youtube_api
+
+        arquivo = tmp_path / "c.mp4"
+        arquivo.write_bytes(b"x" * 10)
+
+        class Resposta:
+            status_code = 500
+            text = '{"error": "internal_failure"}'
+
+        monkeypatch.setattr("httpx.post", lambda *a, **kw: Resposta())
+        with pytest.raises(PublisherError) as erro:
+            YouTubeApiPublisher().publish(
+                RenderedClip(path=str(arquivo), job_id="j", index=0),
+                PostMeta(title="T"), PublishOptions(), conta())
+        assert not isinstance(erro.value, publishers.ConexaoVencida)
+        assert YouTubeApiPublisher().disponivel(conta()) is True
+
+    def test_conectar_de_novo_tira_a_marca(self, tmp_path, monkeypatch):
+        """No cofre local a marca e um campo do arquivo; conectar de novo grava
+        a credencial inteira por cima, e a marca vai junto."""
+        import vault
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "dados"))
+        ref = "vault://local/youtube/canal"
+        segredo = {"client_id": "c", "client_secret": "s", "refresh_token": "r1"}
+        vault.gravar(ref, segredo)
+        publishers.marcar_vencida(ref, segredo)
+        assert publishers.vencida(ref) is True
+        vault.gravar(ref, {**segredo, "refresh_token": "r2"})
+        assert publishers.vencida(ref) is False
+
+    def test_no_cofre_env_a_marca_e_da_credencial_e_nao_do_endereco(self, monkeypatch):
+        """O cofre `env` e somente leitura: a marca fica na memoria, presa ao
+        token. Trocar o token no `.env` (e reiniciar) tira a marca."""
+        ref = "vault://env/youtube/canal"
+        velho = {"refresh_token": "velho"}
+        publishers.marcar_vencida(ref, velho)
+        assert publishers.vencida(ref, velho) is True
+        assert publishers.vencida(ref, {"refresh_token": "novo"}) is False
+
+    def test_conectar_de_novo_no_meio_da_recusa_nao_perde_a_conexao(
+            self, tmp_path, monkeypatch):
+        """A recusa chega segundos depois de o segredo ser lido. Se nesse meio a
+        pessoa conectou de novo, a marca nao vale para a credencial nova -- e a
+        velha nao e gravada por cima dela."""
+        import vault
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "dados"))
+        monkeypatch.setattr("publishers.base._VENCIDAS", {})
+        ref = "vault://local/youtube/canal"
+        velho = {"client_id": "c", "client_secret": "s", "refresh_token": "r1"}
+        vault.gravar(ref, velho)
+        novo = {**velho, "refresh_token": "r2"}
+        vault.gravar(ref, novo)
+        publishers.marcar_vencida(ref, velho)
+        assert vault.resolve(ref) == novo
+        assert publishers.vencida(ref) is False
+
+    def test_desconectar_no_meio_da_recusa_nao_ressuscita_a_credencial(
+            self, tmp_path, monkeypatch):
+        import vault
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "dados"))
+        monkeypatch.setattr("publishers.base._VENCIDAS", {})
+        ref = "vault://local/youtube/canal"
+        velho = {"client_id": "c", "client_secret": "s", "refresh_token": "r1"}
+        vault.gravar(ref, velho)
+        vault.apagar(ref)
+        publishers.marcar_vencida(ref, velho)
+        assert vault.resolve(ref) == {}
+        assert publishers.vencida(ref) is False
 
     def test_caminho_feliz_com_a_rede_dublada(self, credenciado, tmp_path,
                                               monkeypatch):

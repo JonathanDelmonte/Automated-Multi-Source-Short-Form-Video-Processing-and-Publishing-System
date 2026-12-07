@@ -1084,6 +1084,112 @@ que conectar. **O que falta ver no PC do autor**: a tradução com
 as chaves de IA dele, e — se ele tiver conta em alguma delas — um post de verdade
 com o texto colado do pacote. O roteiro está no `COMO-EXECUTAR.md`, Passo 17.
 
+### 7.11 — Avisos, saúde das contas e uso
+
+Três funções da lista "Funções essenciais", logo abaixo, tinham lugar marcado e
+ficaram para trás quando as etapas delas fecharam: os **avisos no celular**
+("postou", "falhou", "strike", "motor desligado"), a **saúde das contas**
+(conexão expirando, cota, reclamação, strike, queda de alcance) e os números de
+**uso e limites**, cuja tela existia desde a 7.1 dizendo "em breve". Com a
+automação (7.5) o canal posta sozinho, com o PC ligado e ninguém olhando: sem
+aviso, quem usa só descobre que um post falhou, que uma conexão venceu ou que o
+PC desligou na hora do post quando abre o painel.
+
+**Pronto quando:** o post que sai, falha ou espera a pessoa chega ao celular; o
+post que não saiu porque o PC estava desligado também chega — do próprio
+servidor dos avisos —; a conta cuja autorização venceu, cujo vídeo o YouTube
+recusou ou cujo alcance caiu aparece no Início e na lista de contas, com o que
+fazer; e Configurações → uso e limites mostra os números do dia.
+
+**Andamento:**
+
+| Parte | O quê | Situação |
+|---|---|---|
+| 7.11a | motor: o canal dos avisos (o ntfy), o tópico sorteado, o histórico, a fila e o teto do dia | feita (7-dez) |
+| 7.11b | motor: os eventos que viram aviso — o post que saiu, que espera a pessoa e que falhou; a conexão recusada; a cota; o vídeo pronto ou parado; a aprovação; a automação; o disco; e o vídeo que o YouTube marcou | feita (7-dez) |
+| 7.11c | motor: o vigia do post perdido — o aviso agendado no servidor do ntfy, que chega com o PC desligado | feita (7-dez) |
+| 7.11d | motor: a saúde das contas (`saude.py`, `/api/saude`) e a autorização recusada guardada na conta | feita (7-dez) |
+| 7.11e | motor: uso e limites (`/api/uso`) | feita (7-dez) |
+| 7.11f | painel: os avisos no celular nas Configurações; os avisos recentes e as contas que pedem alguém no Início; a saúde na lista de contas; uso e limites com os números | feita (7-dez) |
+| 7.11g | conferir as telas no computador (1280 px) e no celular (390 px), docs, CI | feita (7-dez) |
+
+**Como a 7.11 ficou, e por quê:**
+
+- **Os avisos passam pelo ntfy**, um serviço gratuito e de código aberto: o app
+  (Android e iPhone) assina um *tópico*, e o programa manda para ele. Não pede
+  conta, e-mail nem telefone, e não precisou de biblioteca nova. E é o único
+  grátis que sabe avisar "o PC desligou" (ver o vigia, abaixo): bot do Telegram
+  e webhook do Discord não agendam mensagem, e o aviso de que o programa parou
+  teria de sair do programa parado.
+- **O tópico é a senha**: quem souber o nome lê os avisos. O programa sorteia um
+  nome longo, de palavras sem acento, fácil de digitar no celular
+  (`virtu-gato-ponte-azul-mel-42`), e recusa nome curto escolhido à mão. Os
+  avisos dizem o título do corte, a plataforma e o @ da conta — nunca um token,
+  um link com senha ou uma pasta deste computador, porque a mensagem passa pelo
+  servidor do ntfy.
+- **Configurações → avisos no celular**: três passos (instalar o app, assinar o
+  tópico, mandar um teste) e o que avisar — treze tipos, cada um com a sua
+  caixa, todos ligados de padrão. Servidor próprio e token ficam no "avançado".
+- **No máximo 80 avisos por dia**, abaixo dos 250 que o ntfy.sh aceita de cada
+  endereço por dia; os do mesmo tipo que chegam juntos saem numa mensagem só ("3
+  posts saíram"); e o que é estado — a conexão vencida, a cota, o disco — avisa
+  uma vez, e não a cada volta. Quando o ntfy diz que o dia acabou, o programa
+  para até o dia seguinte, e a tela diz por quê.
+- **O vigia do post perdido.** Enquanto o programa roda, fica agendado no
+  servidor do ntfy o aviso "o post das 19:00 não saiu", marcado para meia hora
+  depois do próximo post. Cada post que sai troca esse aviso pelo do post
+  seguinte, e ele nunca chega. Se o PC desligar, ninguém troca, e o ntfy o
+  entrega sozinho. Quando o programa volta, avisa que voltou.
+- **O histórico mora no programa**: os avisos dos últimos 7 dias aparecem no
+  Início, com ou sem o celular configurado, e cada um leva aonde resolver (o
+  "postou" abre o post).
+- **A saúde das contas** tem três níveis — ok, pede atenção, com problema — e
+  cada item diz o que fazer: a autorização que a plataforma recusou (o botão da
+  conta vira "conectar de novo"), o vídeo que o YouTube recusou ou tirou do ar,
+  os posts falhando (três em 7 dias já é problema), a cota do dia, a conta que
+  não é medida e a queda de alcance. No Início aparecem só as contas que pedem
+  alguém; na lista de contas, o selo de cada uma e o ritmo dela (o último post,
+  os agendados, os que esperam você postar).
+- **A queda de alcance é a única conclusão tirada de número**, e tem trava como
+  as análises (7.4): só com 500 visualizações na semana anterior e uma queda de
+  metade ou mais. E o item diz quantos posts saíram em cada semana: cair porque
+  se postou menos é outra conversa que cair postando o mesmo.
+- **A "reclamação" e o "strike" são o que o YouTube diz de cada vídeo.** O
+  coletor de métricas pergunta o estado do vídeo junto com os números — recusado
+  (e por quê: direitos autorais, duplicado...), apagado, ou que não se acha mais
+  — e guarda (`publication_flags`); a marca nova vira aviso uma vez. A conta, o
+  programa não enxerga: o aviso manda conferir no YouTube Studio.
+- **A autorização recusada fica marcada na conta**: quando o Google ou o TikTok
+  recusa a credencial, a conta passa a postar pela fila manual — e nada se perde
+  — até alguém conectar de novo, o que tira a marca.
+- **Uso e limites**: as IAs de texto, cada uma com o teto do plano gratuito
+  (tokens ou chamadas por dia, o que estiver mais perto de acabar) e a hora em
+  que zera, e quais podem usar o que se manda para treinar; o YouTube (os
+  envios, as buscas da automação e as outras unidades); a criação por IA
+  (imagens e voz); os avisos do dia; e o disco, com o espaço que os projetos
+  ocupam.
+- **O site novo com o programa velho** esconde os blocos novos do Início e, nas
+  Configurações, manda atualizar.
+
+**Onde a 7.11 está (7-dez-2026).** O "pronto quando" roda nos testes: o canal,
+com o ntfy imitado — a fila, o teto, o limite do ntfy, o vigia trocando o aviso e
+o "voltou" (`tests/test_avisos.py`); onde cada evento vira aviso, sem segredo
+na mensagem, e as telas pelo HTTP (`tests/test_avisos_no_motor.py`); a saúde
+(`tests/test_saude.py`); e as regras do painel no `node` contra as do motor
+(`tests/test_painel_dos_avisos.py`). As telas foram conferidas com o motor de
+verdade e um ntfy de mentira, local — nada saiu para a internet —: criar o
+tópico, mandar o teste, desmarcar um tipo e um token errado; a conta com a
+autorização vencida e as que pedem atenção; os avisos no Início; e uma saúde
+"cheia" simulada (o vídeo recusado, as falhas, a queda). Na conferência saíram
+quatro acertos: salvar os avisos dava erro no servidor (uma função nova tinha o
+nome de uma que já existia, e nenhum teste passava pelo HTTP — agora passa); as
+caixas de marcar só mudavam quando o programa respondia; no celular, o nome da IA
+era cortado para caber o número; e a mesma autorização vencida estava "tirada"
+numa tela e "revogada" na outra. **O que falta ver no PC do autor**: o app do
+ntfy no celular dele recebendo o teste e um aviso de verdade; e o vigia —
+desligar o programa antes de um post agendado e ver o aviso chegar. O roteiro
+está no `COMO-EXECUTAR.md`, Passo 20.
+
 ## Funções essenciais que ainda não estavam na lista
 
 | Função | Por quê | Onde entra |
@@ -1091,9 +1197,9 @@ com o texto colado do pacote. O roteiro está no `COMO-EXECUTAR.md`, Passo 17.
 | Caixa de aprovação | "ver antes de postar", ligada ou não por canal | 7.5 (a escolha já existe na 7.1) |
 | Identidade do canal | avatar, cores, fonte, template de legenda, gancho, voz, idioma | lugar na 7.1; uso na 7.2 e na 7.7 |
 | Origem e licença de cada vídeo | responde reclamação e strike, e gera o crédito | 7.5 |
-| Saúde das contas | conexão expirando, cota, reclamação, strike, queda de alcance | 7.3 e 7.4 |
-| Avisos no celular | "postou", "falhou", "strike", "motor desligado" | 7.3 |
-| Uso e limites | quanto das IAs grátis, da cota do YouTube e do disco já foi hoje | tela na 7.1; números na 7.3 |
+| Saúde das contas | conexão expirando, cota, reclamação, strike, queda de alcance | 7.11 (feita em 7-dez-2026) |
+| Avisos no celular | "postou", "falhou", "strike", "motor desligado" | 7.11 (feita em 7-dez-2026) |
+| Uso e limites | quanto das IAs grátis, da cota do YouTube e do disco já foi hoje | tela na 7.1; números na 7.11 (7-dez-2026) |
 | Não repetir | mesma fonte ou corte, nem entre canais | 7.5 |
 | Primeiros passos | quem instala pela primeira vez: chaves, conta, primeiro canal | 7.1 |
 | Calendário | todos os canais num calendário | lugar na 7.1; completo na 7.5 |
@@ -1167,7 +1273,9 @@ plataformas chinesas da 7.10.
 Ordem combinada: **a 7.1 primeiro**. Depois dela, a próxima se confirma com o
 autor ao fim de cada etapa. A qualidade dos cortes (7.2) fica para o fim, e ele
 pode puxá-la antes quando mandar a lista. (Ela entrou por último, em 6-dez-2026,
-com o que o plano já previa; a lista entra quando chegar.)
+com o que o plano já previa; a lista entra quando chegar.) Depois dela veio a
+7.11, em 7-dez-2026: as três funções essenciais que tinham lugar marcado e
+ficaram para trás.
 
 ```
 7.1 estrutura ──┬── 7.3 contas e publicar ──┬── 7.4 análises
@@ -1176,6 +1284,7 @@ com o que o plano já previa; a lista entra quando chegar.)
                 ├── 7.7 vídeo de IA curto ── 7.8 vídeo longo
                 └── 7.2 qualidade (no fim, ou antes se o autor pedir)
 7.9 frota: depois da 7.3, e por último entre as grandes
+7.11 avisos, saúde e uso: depois da 7.3, da 7.4 e da 7.5
 ```
 
 Em paralelo, sem depender de nada disto: o teste do ajudante no PC do amigo do
@@ -1331,6 +1440,16 @@ o que o plano já previa (o que o Brevidy tem e a tela de carregamento com
 número). No meio, só o limite de uso e "continue". Nenhuma decisão nova; a lista
 fica pedida, e entra como uma parte a mais desta etapa quando chegar. O teste no
 PC dele continua sendo o do final, com o Passo 19 do `COMO-EXECUTAR.md`.
+
+**7-dez-2026, a 7.11:** de novo "continue para proxima etapa". Com as dez
+etapas do plano feitas (a 7.2 esperando só a lista do autor), a próxima foi
+lida como as três funções da lista "Funções essenciais" que tinham lugar
+marcado e ficaram para trás: os avisos no celular, a saúde das contas e os
+números de uso e limites. Se era outra coisa (a nuvem da 6.3, o Mac/Linux da
+6.4), é só dizer. No meio, só "continue"; nenhuma decisão nova do autor. Uma
+escolha ficou com quem implementou e está explicada na etapa: o ntfy para os
+avisos, por ser grátis, sem conta, e o único que avisa "o PC desligou". O teste
+no PC dele continua sendo o do final, com o Passo 20 do `COMO-EXECUTAR.md`.
 
 ## Fontes
 

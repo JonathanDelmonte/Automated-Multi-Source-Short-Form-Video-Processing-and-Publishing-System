@@ -36,7 +36,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
-from publishers.base import PublisherError
+from publishers.base import ConexaoVencida, PublisherError, marcar_vencida, vencida
 
 CONSULTA = "https://open.tiktokapis.com/v2/video/query/"
 
@@ -67,6 +67,14 @@ def credencial(handle: str) -> Optional[dict]:
         return vault.resolve(ref_de(handle), exigir=CAMPOS)
     except vault.VaultError:
         return None
+
+
+def situacao(handle: str) -> str:
+    """`conectado`, `vencido` (o TikTok recusou: conectar de novo) ou `nao`."""
+    segredo = credencial(handle)
+    if segredo is None:
+        return "nao"
+    return "vencido" if vencida(ref_de(handle), segredo) else "conectado"
 
 
 # --------------------------------------------------------------------------- #
@@ -170,9 +178,13 @@ def _token(handle: str, segredo: dict) -> str:
     from publishers import tiktok_api
     try:
         tokens = tiktok_api.renovar(segredo)
+    except ConexaoVencida as e:
+        marcar_vencida(ref_de(handle), segredo)
+        raise ConexaoVencida(f"a conexao de medir do TikTok venceu ({e}). "
+                             "Conecte para medir de novo.") from e
     except PublisherError as e:
         raise PublisherError(f"a conexao de medir do TikTok nao renovou ({e}). "
-                             "Conecte para medir de novo.")
+                             "Conecte para medir de novo.") from e
     novo = tokens.get("refresh_token")
     if novo and novo != segredo["refresh_token"]:
         vault.gravar(ref_de(handle), {**segredo, "refresh_token": novo})
@@ -192,6 +204,9 @@ def medir(handle: str, ids: Iterable[str]) -> dict:
         raise PublisherError(
             f"a conta {handle} do TikTok ainda nao esta conectada para MEDIR. "
             "Conecte pelo botao \"conectar para medir\" da conta.")
+    if vencida(ref_de(handle), segredo):
+        raise ConexaoVencida("a conexao de medir do TikTok venceu. "
+                             "Conecte para medir de novo.")
     token = _token(handle, segredo)
     saida = {}
     for grupo in grupos:

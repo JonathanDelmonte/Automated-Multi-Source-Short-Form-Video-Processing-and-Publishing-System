@@ -97,7 +97,10 @@ class TestTenantEmTodaTabela:
                      "creation_styles", "creations",
                      # 7.9: a frota -- se esta ligada, os aparelhos, a conta
                      # de cada um e o roteiro ensinado de cada app.
-                     "fleet_settings", "devices", "device_accounts", "device_scripts"}
+                     "fleet_settings", "devices", "device_accounts", "device_scripts",
+                     # 7.11: o que a plataforma marcou num post (recusado,
+                     # apagado) -- a reclamacao e o strike da saude das contas.
+                     "publication_flags"}
         assert set(Base.metadata.tables) == esperadas
 
     def test_tenant_id_e_indexado_em_toda_tabela(self):

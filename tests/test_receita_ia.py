@@ -23,6 +23,7 @@ auth = pytest.importorskip("auth")
 automacao = pytest.importorskip("automacao")
 db = pytest.importorskip("db")
 db_seed = pytest.importorskip("db_seed")
+import avisos
 import fuso
 import midia_ia
 import receitas
@@ -228,6 +229,11 @@ class TestLaco:
         caixa = _chama("GET", f"/api/aprovacoes?canal={canal['id']}").json()["aprovacoes"]
         assert len(caixa) == 1
         assert "esperando a sua aprovação" in _estado(canal["id"])["situacao"]
+        # O celular avisa (7.11), com o nome do canal.
+        (aviso,) = [a for a in avisos.recentes(db.SELF_HOST_TENANT_ID)
+                    if a["tipo"] == "aprovacao"]
+        assert aviso["titulo"].startswith("1 corte de ")
+        assert aviso["painel"] == f"/canais/{canal['id']}/automacao"
 
     def test_o_video_que_parou_continua_de_onde_parou(self, ambiente):
         canal = _canal()

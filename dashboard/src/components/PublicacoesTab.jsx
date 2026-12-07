@@ -17,6 +17,9 @@ import { janelasEmTexto } from '../lib/receita.js';
 import { useAplicativos } from '../lib/aplicativo';
 import { TIPOS_DE, situacaoDoAplicativo } from '../lib/conexoes';
 import { hrefDe } from '../lib/rota';
+import {
+  ROTULO_DO_ESTADO, SELO_DO_ESTADO, fraseDoItem, itensPara, ondeResolver, resumoDaSaude, ritmoDaConta,
+} from '../lib/saude';
 
 // A publicação (Fase 3, bloco 3.5), em partes desde a 7.1: o pacote do dia, o
 // publicar e a fila moram na Agenda; as contas, nas Configurações; e a página
@@ -48,6 +51,9 @@ export default function PublicacoesTab({
 }) {
   const { canais } = usePainel();
   const mostra = (secao) => secoes.includes(secao);
+  // A saúde de cada conta (7.11) só interessa onde as contas aparecem.
+  const querSaude = secoes.includes('contas');
+  const [saude, setSaude] = useState(null);
   const [dias, setDias] = useState([]);
   const [contas, setContas] = useState(null);
   // As plataformas que o programa deste computador conhece (7.10): o site
@@ -72,12 +78,15 @@ export default function PublicacoesTab({
 
   const carregar = useCallback(async () => {
     try {
-      const [rDias, rContas, rFila, rJobs] = await Promise.all([
+      const [rDias, rContas, rFila, rJobs, rSaude] = await Promise.all([
         apiFetch('/api/publicacoes/dias'),
         apiFetch('/api/contas'),
         apiFetch('/api/publicacoes'),
         apiFetch(canal ? `/api/jobs?canal=${encodeURIComponent(canal)}` : '/api/jobs'),
+        // Um programa de antes da 7.11 responde 404: a lista fica como era.
+        querSaude ? apiFetch('/api/saude').catch(() => null) : null,
       ]);
+      setSaude(rSaude && rSaude.ok ? await rSaude.json().catch(() => null) : null);
       const prontos = rJobs.ok
         ? ((await rJobs.json()).jobs || []).filter((j) => j.clip_count > 0)
         : [];
@@ -97,9 +106,13 @@ export default function PublicacoesTab({
     } catch {
       setErro('Não consegui falar com o servidor.');
     }
-  }, [canal]);
+  }, [canal, querSaude]);
 
   useEffect(() => { carregar(); }, [carregar]);
+
+  const saudeDe = {};
+  (saude?.contas || []).forEach((s) => { saudeDe[s.account_id] = s; });
+  const resumo = saude && (contas || []).length > 0 ? resumoDaSaude(saude) : null;
 
   const acao = async (fn) => {
     setOcupado(true);
@@ -297,6 +310,13 @@ export default function PublicacoesTab({
             )}
           </div>
 
+          {resumo && (
+            <p className={`text-[13px] ${resumo.nivel === 'ok' ? 'text-ok' : resumo.nivel === 'problema' ? 'text-danger' : 'text-warn'}`}
+               data-saude-resumo={resumo.nivel}>
+              {resumo.texto}
+            </p>
+          )}
+
           {contas === null ? (
             <Loader2 size={16} className="animate-spin text-muted" />
           ) : contas.length === 0 ? (
@@ -308,12 +328,21 @@ export default function PublicacoesTab({
               {contas.map((c) => {
                 const nome = PLATAFORMAS[c.platform]?.nome || c.platform;
                 const doCanal = c.channel_id ? canais.porId[c.channel_id] : null;
+                const daSaude = saudeDe[c.id] || null;
+                // A conexão vencida o cartão da conta já diz, com o botão ao lado.
+                const itens = daSaude ? itensPara(daSaude, { semVencido: true }) : [];
+                const ritmo = daSaude ? ritmoDaConta(daSaude) : null;
                 return (
                   <li key={c.id}
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm border-t border-rule pt-2 first:border-0 first:pt-0"
                       data-conta={c.handle}>
                     <IconePlataforma platform={c.platform} size={17} title={nome} />
                     <span className="text-ink">{c.handle}</span>
+                    {daSaude && daSaude.estado !== 'ok' && (
+                      <span className={SELO_DO_ESTADO[daSaude.estado]} data-saude={daSaude.estado}>
+                        {ROTULO_DO_ESTADO[daSaude.estado]}
+                      </span>
+                    )}
                     {doCanal ? (
                       <a href={hrefDe(`/canais/${doCanal.id}`)}
                          className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink2">
@@ -360,6 +389,35 @@ export default function PublicacoesTab({
                       <div className="basis-full pl-7">
                         <ConexaoDaConta conta={c} aplicativo={situacaoDoAplicativo(aplicativos.prontos, c.platform)}
                                         aoMudar={carregar} />
+                      </div>
+                    )}
+                    {(itens.length > 0 || ritmo) && (
+                      <div className="basis-full pl-7 space-y-1 text-[12px] leading-snug">
+                        {itens.map((item, i) => {
+                          const onde = ondeResolver(item, daSaude);
+                          // Daqui, "conectar" é o próprio cartão acima.
+                          const link = onde && onde.href !== '/configuracoes/contas' ? onde : null;
+                          return (
+                            <p key={`${item.codigo}-${i}`} data-item-saude={item.codigo}
+                               className={`flex gap-1.5 ${item.nivel === 'problema' ? 'text-danger' : 'text-warn'}`}>
+                              <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+                              <span className="min-w-0">
+                                {fraseDoItem(item, daSaude)}
+                                {link && (
+                                  <>
+                                    {' '}
+                                    <a href={link.externo ? link.href : hrefDe(link.href)}
+                                       {...(link.externo ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                                       className="text-ink2 underline underline-offset-2 whitespace-nowrap">
+                                      {link.rotulo}
+                                    </a>
+                                  </>
+                                )}
+                              </span>
+                            </p>
+                          );
+                        })}
+                        {ritmo && <p className="text-muted" data-ritmo>{ritmo}</p>}
                       </div>
                     )}
                   </li>

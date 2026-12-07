@@ -52,6 +52,78 @@ class QuotaEsgotada(PublisherError):
     """
 
 
+class ConexaoVencida(PublisherError):
+    """A plataforma recusou a credencial guardada -- o refresh token venceu ou
+    foi revogado (`invalid_grant`) -- e so conectar de novo resolve (7.11).
+
+    Quem a descobre marca a credencial antes de levantar (`marcar_vencida`):
+    o `disponivel()` do driver passa a responder falso, a cascata cai na fila
+    manual, e o post espera a pessoa em vez de falhar a cada hora marcada.
+    Conectar de novo grava a credencial inteira outra vez, sem a marca.
+    """
+
+    #: Nada chegou a plataforma antes da recusa: o post pode ir para a fila
+    #: manual sem risco de sair duas vezes. O driver poe False quando a recusa
+    #: veio com o envio ja comecado.
+    nada_enviado = True
+
+
+#: A credencial vencida que nao deu para marcar no cofre (o backend `env` e
+#: somente leitura), pela impressao do refresh token: conectar de novo traz
+#: outro, e a marca deixa de valer sozinha.
+_VENCIDAS: dict = {}
+
+
+def _impressao(segredo: Optional[dict]) -> str:
+    import hashlib
+    token = str((segredo or {}).get("refresh_token") or "")
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def marcar_vencida(ref: Optional[str], segredo: Optional[dict]) -> None:
+    """Marca a credencial deste endereco como vencida. Nunca levanta.
+
+    No cofre local a marca e um campo a mais no proprio arquivo (como o token
+    do Instagram, na 7.4); no `env`, fica na memoria do processo.
+
+    Marca so a credencial que foi RECUSADA, relida do cofre na hora: a recusa
+    chega segundos depois de o segredo ser lido, e nesse meio a pessoa pode ter
+    conectado de novo (outro refresh token) ou desconectado (arquivo apagado).
+    Gravar o segredo de antes com a marca apagaria a conexao nova -- ou
+    ressuscitaria a desconectada."""
+    if not ref:
+        return
+    try:
+        import vault
+        guardado = vault.resolve(ref)
+    except Exception:
+        guardado = {}
+    if guardado and _impressao(guardado) != _impressao(segredo):
+        return
+    if guardado:
+        try:
+            vault.gravar(ref, {**guardado, "vencido": "1"})
+            return
+        except Exception:
+            pass
+    _VENCIDAS[ref] = _impressao(segredo)
+
+
+def vencida(ref: Optional[str], segredo: Optional[dict] = None) -> bool:
+    """A plataforma ja recusou a credencial deste endereco? Sem rede."""
+    if not ref:
+        return False
+    if segredo is None:
+        try:
+            import vault
+            segredo = vault.resolve(ref)
+        except Exception:
+            return False
+    if (segredo or {}).get("vencido"):
+        return True
+    return _VENCIDAS.get(ref) == _impressao(segredo)
+
+
 @dataclass(frozen=True)
 class AparelhoDaConta:
     """O aparelho da frota em que a conta posta (etapa 7.9, ADR-016), na forma

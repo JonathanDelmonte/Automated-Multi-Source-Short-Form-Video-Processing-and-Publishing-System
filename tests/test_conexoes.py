@@ -408,7 +408,9 @@ class TestConectar:
         conta = _conta()
         antes = _estado_da_conta(conta["id"])
         # `organizar` (7.6): a playlist de cada serie, a terceira conexao.
+        # `*_vencido` (7.11): a plataforma recusou a credencial guardada.
         assert antes["conexao"] == {"publicar": False, "medir": False, "organizar": False,
+                                    "publicar_vencido": False, "medir_vencido": False,
                                     "tipos": ["publicar", "medir", "organizar"]}
         assert antes["driver_agora"] == "manual"
 
@@ -433,6 +435,7 @@ class TestConectar:
         depois = _estado_da_conta(conta["id"])
         assert depois["credentials_ref"] == "vault://local/youtube/@canalinfantil"
         assert depois["conexao"] == {"publicar": True, "medir": False, "organizar": False,
+                                     "publicar_vencido": False, "medir_vencido": False,
                                      "tipos": ["publicar", "medir", "organizar"]}
         # Com a credencial e a cota, a cascata passa a escolher a API.
         assert depois["driver_agora"] == "youtube-api"
@@ -474,6 +477,7 @@ class TestConectar:
         assert metrics_collector.credencial_de_leitura("@canalinfantil")["refresh_token"] == "R-LEITURA"
         depois = _estado_da_conta(conta["id"])
         assert depois["conexao"] == {"publicar": False, "medir": True, "organizar": False,
+                                     "publicar_vencido": False, "medir_vencido": False,
                                      "tipos": ["publicar", "medir", "organizar"]}
         # A de medir nao vira a credencial de publicar da conta.
         assert depois["credentials_ref"].startswith("vault://env/")
@@ -607,6 +611,7 @@ class TestTikTok:
         depois = _estado_da_conta(conta["id"])
         assert depois["credentials_ref"] == "vault://local/tiktok/@canalinfantil"
         assert depois["conexao"] == {"publicar": True, "medir": False,
+                                     "publicar_vencido": False, "medir_vencido": False,
                                      "tipos": ["publicar", "medir"]}
         assert depois["driver_agora"] == "tiktok-api"
         # Desconectar devolve a conta a fila manual.
@@ -644,6 +649,7 @@ class TestTikTok:
         assert not vault.existe("vault://local/tiktok/@canalinfantil", vault.CAMPOS[1:])
         depois = _estado_da_conta(conta["id"])
         assert depois["conexao"] == {"publicar": False, "medir": True,
+                                     "publicar_vencido": False, "medir_vencido": False,
                                      "tipos": ["publicar", "medir"]}
         assert depois["driver_agora"] == "manual"
         assert depois["credentials_ref"] != metricas_tiktok.ref_de("@canalinfantil")

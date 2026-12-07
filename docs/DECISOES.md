@@ -1149,3 +1149,65 @@ da leitura da tela.
 Instagram sem exigir o vídeo num endereço público); o ensaio no PC do autor
 mostrar que o `uiautomator` não lê a tela de algum app; ou o TikTok publicar
 outro teto.
+
+---
+
+## ADR-017 — Os avisos no celular passam pelo ntfy, e o tópico é a senha
+
+**Data:** 2026-12-07 · **Status:** aceita (etapa 7.11)
+
+**Contexto.** A lista "Funções essenciais" do plano da plataforma pôs os avisos
+no celular — "postou", "falhou", "strike", "motor desligado" — para a 7.3, e a
+etapa fechou sem eles. Com a automação (7.5) o canal posta sozinho, com o PC
+ligado e ninguém olhando: sem aviso, quem usa só descobre que um post falhou ou
+que o PC desligou na hora do post quando abre o painel. O projeto é 100%
+gratuito, cada pessoa roda o motor no próprio computador, e o último dos quatro
+avisos tem uma pegadinha: quem avisa que o motor parou não pode ser o motor.
+
+**Levantamento (7-dez-2026).**
+
+- **ntfy** (ntfy.sh, código aberto): o app do Android e do iPhone assina um
+  *tópico*, e quem quer avisar faz um POST com JSON. Grátis, sem conta, sem
+  e-mail e sem telefone; cabe na biblioteca padrão. E **agenda**: o aviso pode
+  ser marcado para daqui a até 3 dias e substituído enquanto não chega (o mesmo
+  `sequence_id`) — o "dead man's switch" da documentação dele. Limites do
+  ntfy.sh: 250 mensagens por dia por endereço (o 429 chega com o código 42908),
+  4.096 bytes por mensagem, e a mensagem fica 12 horas no cache do servidor.
+- **Bot do Telegram e webhook do Discord**: grátis, mas pedem conta no serviço,
+  e nenhum dos dois agenda mensagem — o aviso de que o motor parou teria de
+  sair do motor parado.
+- **E-mail**: pede conta e senha de um servidor de envio, e chega devagar.
+- **Notificação do navegador (Web Push)**: só a aba do site recebe, e também não
+  agenda.
+- **Pushover**: licença paga. **Gotify**: servidor próprio — que, rodando no PC,
+  cai junto com ele.
+
+**Decisão.**
+
+1. **O ntfy, com o ntfy.sh de padrão** e servidor próprio como opção, com token
+   de acesso.
+2. **O tópico é a senha**, como a documentação do ntfy diz. O motor sorteia um
+   nome longo de palavras sem acento (fácil de digitar no celular) e recusa nome
+   curto escolhido à mão.
+3. **O aviso não leva segredo**: título do corte, plataforma, @ da conta, canal e
+   hora — nunca token, link com `mt=` ou caminho de arquivo. A mensagem passa
+   pelo servidor de outra pessoa e fica no cache dele.
+4. **O vigia do post perdido**: enquanto o motor roda, fica agendado no ntfy o
+   aviso do próximo post, para meia hora depois da hora dele. Cada post que sai
+   troca o aviso pelo seguinte, e ele nunca chega; com o PC desligado, ninguém
+   troca, e o ntfy entrega sozinho.
+5. **Um teto próprio de 80 avisos por dia**, abaixo dos 250 do ntfy.sh (o
+   endereço da casa pode servir a outro programa), com os avisos do mesmo tipo
+   juntos numa mensagem só.
+6. **O histórico mora no motor**: o aviso existe com ou sem o celular
+   configurado, e o Início do painel mostra os da última semana.
+
+**Consequências.** Quem quer os avisos instala um app a mais e assina um tópico
+— três passos, com teste, nas Configurações. Quem souber o nome do tópico lê os
+avisos; o sorteio e o "não mande para ninguém" da tela são a proteção, e quem
+quiser mais usa servidor próprio com token. E o aviso do PC desligado depende
+de o servidor do ntfy estar de pé — o que é o caso de quase todo dia, e o motivo
+de a escolha ser essa.
+
+**Revisão se:** o ntfy.sh mudar os limites ou deixar de ser gratuito para
+quem só manda; ou outro canal grátis e sem conta passar a agendar mensagem.

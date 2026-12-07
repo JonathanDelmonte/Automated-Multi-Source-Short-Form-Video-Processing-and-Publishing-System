@@ -14,6 +14,7 @@ import canais
 import auth
 import scheduler
 import fuso as fuso_de_quem_usa
+import avisos
 import licencas
 import receitas
 import automacao
@@ -23,6 +24,7 @@ import metricas_instagram
 import timings_report
 import calibracao
 import analises
+import saude
 import series
 import silencios
 import progresso
@@ -1574,6 +1576,8 @@ async def run_job_wrapper(job_id):
         await _ia_depois_do_job(job_id)
         # A serie que pediu "agendar quando ficar pronta" (7.6).
         await _serie_depois_do_job(job_id)
+        # O aviso no celular de quem mandou fazer (7.11).
+        await _aviso_do_fim_do_job(job_id)
         # Settle the minute reservation (managed jobs only): commit on success,
         # release otherwise so the minutes go back to the user.
         await _settle_reservation(job_id)
@@ -2109,6 +2113,7 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(_laco_do_agendador())
     asyncio.create_task(_laco_de_metricas())
     asyncio.create_task(_laco_da_automacao())
+    asyncio.create_task(_laco_dos_avisos())
     # O banco nasce no boot (Fase 2, bloco 2.3). O seed e idempotente e cria o
     # schema, o tenant fixo do self-host e o template padrao -- sem isto, a
     # primeira visita a aba de templates falharia com "no such table" numa
@@ -6630,11 +6635,14 @@ _NUMEROS_DA_LEITURA = ("views", "retention_pct") + publish_queue.DETALHES
 
 def _falta_para_medir(plataforma: str, handle: str) -> Optional[str]:
     """None se a conta pode ser medida; senao, a frase do que falta."""
-    if plataforma == "youtube":
-        if metrics_collector.credencial_de_leitura(handle) is None:
-            return "conecte a conta para medir (botao \"conectar para medir\")"
-    elif plataforma == "tiktok":
-        if metricas_tiktok.credencial(handle) is None:
+    if plataforma in ("youtube", "tiktok"):
+        situacao = (metrics_collector.situacao_de_leitura(handle) if plataforma == "youtube"
+                    else metricas_tiktok.situacao(handle))
+        if situacao == "vencido":
+            # A plataforma ja recusou a credencial (7.11): perguntar de novo
+            # so repetiria a recusa. O aviso saiu quando ela foi descoberta.
+            return "a conexao de medir venceu; conecte a conta de novo"
+        if situacao != "conectado":
             return "conecte a conta para medir (botao \"conectar para medir\")"
     elif plataforma == "instagram":
         situacao = metricas_instagram.situacao(handle)
@@ -6668,6 +6676,35 @@ def _medir_uma_conta(plataforma: str, handle: str, pubs: list) -> dict:
         numeros = metricas_instagram.medir(
             handle, [{"id": p["remote_id"], "duracao_s": p.get("duracao_s")} for p in pubs])
     return {p["id"]: numeros[p["remote_id"]] for p in pubs if p["remote_id"] in numeros}
+
+
+def _conexao_de_medir_recusada(erro) -> bool:
+    """A plataforma recusou a credencial de medir (7.11): o Google ou o TikTok
+    (`ConexaoVencida`) ou o Instagram (o codigo 190)."""
+    return isinstance(erro, (publishers.ConexaoVencida, metricas_instagram.TokenInvalido))
+
+
+async def _anotar_situacao_do_post(pub: dict, situacao: Optional[dict], tenant_id: str) -> None:
+    """Grava o que o YouTube disse do video (`publication_flags`) e avisa
+    quando a marca e nova: recusado, apagado, tirado do ar. Uma marca que ja
+    estava la nao avisa de novo a cada seis horas. Nunca levanta."""
+    try:
+        mudou = await publish_queue.marcar_situacao(pub["id"], situacao)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Metricas de {pub['id']}: a situacao nao foi gravada ({e})")
+        return
+    if mudou == "limpa":
+        print(f"📊 {pub['id']}: o video voltou a ficar de pe no YouTube.")
+    if mudou != "nova" or not situacao:
+        return
+    frase = metrics_collector.frase_da_situacao(situacao.get("kind"), situacao.get("reason"))
+    print(f"🚨 {pub['platform']}/{pub['handle']}: {pub['id']} -- {frase}")
+    corte = _nome_do_corte(pub.get("titulo"))
+    conta = f"@{pub['handle']}" if pub.get("handle") else ""
+    _avisar("recusado", f"O YouTube marcou um vídeo de {conta or 'uma conta'}",
+            f"{corte}: {frase}. Confira no YouTube Studio.",
+            linha=f"{corte} · {conta}: {frase}" if conta else f"{corte}: {frase}",
+            painel="/configuracoes/contas", tenant_id=tenant_id)
 
 
 async def coletar_metricas() -> dict:
@@ -6717,6 +6754,8 @@ async def coletar_metricas() -> dict:
         except publishers.PublisherError as e:
             erros += 1
             print(f"⚠️  Metricas de {rotulo}: {e}")
+            if _conexao_de_medir_recusada(e):
+                _aviso_de_conexao(plataforma, handle, _conta, "medir", tenant_id=tenant_id)
             continue
         except Exception as e:
             erros += 1
@@ -6729,7 +6768,12 @@ async def coletar_metricas() -> dict:
             if isinstance(resultado, Exception):
                 erros += 1
                 print(f"⚠️  Metricas de {pub['id']}: {resultado}")
+                if _conexao_de_medir_recusada(resultado):
+                    _aviso_de_conexao(plataforma, handle, _conta, "medir",
+                                      tenant_id=tenant_id)
                 continue
+            if "situacao" in resultado:
+                await _anotar_situacao_do_post(pub, resultado.get("situacao"), tenant_id)
             numeros = {k: v for k, v in resultado.items() if k in _NUMEROS_DA_LEITURA}
             try:
                 if await publish_queue.gravar_metrica(pub["id"], **numeros):
@@ -6802,14 +6846,19 @@ async def _publicar_uma_agendada(pendente: dict) -> None:
     `db.tenant()` nao reclamaria, so devolveria None e a publicacao morreria
     dizendo "corte nao encontrado".
     """
-    db.usar_tenant(pendente["tenant_id"])
+    tenant = pendente["tenant_id"]
+    db.usar_tenant(tenant)
     async with db.tenant() as t:
         corte = await t.get(db_models.Clip, pendente["clip_id"])
         conta = await t.get(db_models.Account, pendente["account_id"])
     if corte is None or conta is None:
         await publish_queue._fechar(pendente["id"], status="failed")
         print(f"⏰ Agendada {pendente['id']}: corte ou conta sumiu.")
+        _aviso_do_post("falhou", conta.platform if conta else None,
+                       conta.handle if conta else None, _titulo_da_rubrica(corte),
+                       motivo="o corte ou a conta foi apagado", tenant_id=tenant)
         return
+    titulo = _titulo_da_rubrica(corte)
 
     itens = _itens_do_job(corte.job_id)
     indice = int((corte.rubric_json or {}).get("clip_index") or 0)
@@ -6818,7 +6867,11 @@ async def _publicar_uma_agendada(pendente: dict) -> None:
         await publish_queue._fechar(pendente["id"], status="failed")
         print(f"⏰ Agendada {pendente['id']}: o arquivo do corte nao existe "
               "mais (limpeza por idade?).")
+        _aviso_do_post("falhou", conta.platform, conta.handle, titulo,
+                       motivo="o arquivo do corte não existe mais neste computador",
+                       tenant_id=tenant)
         return
+    titulo = item.meta.title or titulo
 
     # O texto no idioma da plataforma (7.10); sem traducao, vai o original.
     traduzidos, sem_traducao = await _na_lingua_da_plataforma([item], conta.platform)
@@ -6831,6 +6884,10 @@ async def _publicar_uma_agendada(pendente: dict) -> None:
         # seria pior (COPPA) que atrasado.
         await publish_queue._fechar(pendente["id"], status="failed")
         print(f"⏰ Agendada {pendente['id']}: nao consegui ler o canal ({e}).")
+        _aviso_do_post("falhou", conta.platform, conta.handle, titulo,
+                       motivo=("não deu para conferir se o canal é infantil, e sem "
+                               "isso o post não sai"),
+                       tenant_id=tenant)
         return
     try:
         resultado = await publish_queue.publicar_reservada(
@@ -6839,6 +6896,10 @@ async def _publicar_uma_agendada(pendente: dict) -> None:
               f"{resultado['detail']}")
     except publish_queue.FilaError as e:
         print(f"⏰ Agendada {pendente['id']} falhou: {e}")
+        _aviso_do_post("falhou", conta.platform, conta.handle, titulo, motivo=str(e),
+                       tenant_id=tenant)
+        return
+    _avisos_do_resultado(resultado, conta, titulo, tenant_id=tenant)
 
 
 def _teto_do_agendador() -> int:
@@ -6888,7 +6949,7 @@ async def _uma_volta_do_agendador(agora: Optional[datetime] = None) -> dict:
     agora = agora or datetime.now(timezone.utc)
     feito = {"publicadas": [], "reagendadas": {}, "seguradas": {}}
     try:
-        await publish_queue.destravar_presas(agora)
+        await _avisar_presas(await publish_queue.destravar_presas(agora))
         pendentes = await publish_queue.devidas(agora)
         if not pendentes:
             return feito
@@ -7101,6 +7162,9 @@ async def _laco_do_agendador():
         # A playlist de cada serie (7.6), depois dos posts: a parte que acabou
         # de sair ja entra.
         await _arrumar_playlists()
+        # O vigia do post perdido (7.11), depois dos posts: o que acabou de
+        # sair deixa de ser o alvo, e o aviso passa para o seguinte.
+        await _vigiar_os_posts()
 
 
 class AgendarIn(BaseModel):
@@ -7214,6 +7278,550 @@ async def guardar_fuso(req: FusoIn):
     except fuso_de_quem_usa.FusoInvalido as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"nome": registro["nome"], "offset_min": registro["offset_min"], "origem": "painel"}
+
+
+# --- Os avisos no celular (7.11) --------------------------------------------------
+# O canal e o ntfy (avisos.py): o motor faz um POST, e o app do ntfy no celular
+# mostra. Aqui estao a tela (o que mandar, para qual topico) e o laco que envia;
+# quem avisa sao os eventos, cada um no seu lugar (`_avisar`).
+
+#: De quanto em quanto tempo o laco manda o que esta na fila. Quinze segundos:
+#: o que acontece junto (tres posts na mesma volta do agendador, cinco cortes
+#: aprovados de uma vez) sai numa mensagem so, e ninguem espera mais que isso.
+INTERVALO_DOS_AVISOS = int(os.environ.get("AVISOS_TICK_SECONDS", "15"))
+
+#: O que o `PUT /api/avisos` aceita. O resto do corpo e ignorado.
+CAMPOS_DOS_AVISOS = ("ligado", "servidor", "topico", "token", "eventos")
+
+
+def _avisar(tipo: str, titulo: str, texto: str = "", *,
+            tenant_id: Optional[str] = None, **opcoes) -> Optional[dict]:
+    """Um aviso do tenant em curso (ou do `tenant_id` dado). Nunca levanta:
+    o aviso e efeito colateral de quem chama, que esta no meio de outra coisa."""
+    try:
+        return avisos.avisar(tenant_id or db.tenant_atual(), tipo, titulo, texto, **opcoes)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Aviso '{tipo}' nao registrado: {type(e).__name__}: {e}")
+        return None
+
+
+#: O que nao sai de uma mensagem de erro para o servidor do ntfy: a query de
+#: uma URL (e la que o Instagram poe o `access_token`), o portador de um
+#: cabecalho, um `token=` solto e o caminho de um arquivo -- no Windows, o
+#: caminho diz o nome do usuario. A mensagem vai a um servidor de terceiros, e
+#: o topico e a unica senha dela.
+_SEGREDOS_NO_ERRO = (
+    (re.compile(r"(https?://[^\s?#'\"]+)[?#][^\s'\"]*"), r"\1"),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer …"),
+    # `client_secret=`, `api_key=`, `refresh_token=`: o nome pode ter prefixo,
+    # e entre `_` e a letra seguinte nao ha `\b`.
+    (re.compile(r"(?i)\b([a-z_]*?(?:token|key|secret|senha|password|code))"
+                r"=[^\s&'\",;]+"), r"\1=…"),
+    # O mesmo dentro de um corpo JSON citado no erro.
+    (re.compile(r"(?i)(\"[a-z_]*?(?:token|key|secret|senha|password)\"\s*:\s*\")"
+                r"[^\"]*\""), "\\1…\""),
+    (re.compile(r"(?:\b[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|/(?:app|home|root|tmp|data|output|"
+                r"mnt|Users|var|opt|srv|workspace)/)[^\s'\",;]*"), "…"),
+)
+
+
+def _motivo_curto(texto, limite: int = 160) -> str:
+    """O motivo de uma falha, curto e sem segredo, para ir num aviso."""
+    texto = str(texto or "")
+    for padrao, troca in _SEGREDOS_NO_ERRO:
+        texto = padrao.sub(troca, texto)
+    texto = " ".join(texto.split()).strip(" .:;")
+    if len(texto) > limite:
+        texto = texto[:limite - 1].rstrip(" .,:;") + "…"
+    return texto
+
+
+def _nome_do_corte(titulo, limite: int = 70) -> str:
+    titulo = " ".join(str(titulo or "").split())
+    if not titulo:
+        return "Um corte"
+    return titulo if len(titulo) <= limite else titulo[:limite - 1].rstrip() + "…"
+
+
+def _titulo_da_rubrica(corte) -> Optional[str]:
+    """O titulo do corte guardado no banco (o do detector), ou None."""
+    rubrica = (getattr(corte, "rubric_json", None) or {}) if corte is not None else {}
+    return rubrica.get("video_title_for_youtube_short") or rubrica.get("title") or None
+
+
+def _aviso_do_post(tipo: str, plataforma: Optional[str], handle: Optional[str],
+                   titulo: Optional[str], *, motivo: Optional[str] = None,
+                   link: Optional[str] = None, driver: Optional[str] = None,
+                   tenant_id: Optional[str] = None) -> None:
+    """O aviso de um post da agenda: `postou`, `hora_de_postar` ou `falhou`.
+
+    O titulo da notificacao diz a plataforma; o texto, o corte e a conta.
+    Junto de outros do mesmo tipo (tres posts na mesma volta do agendador),
+    cada um vira uma linha com a plataforma no fim, porque o titulo no plural
+    ja nao a diz."""
+    nome = plataformas.nome(plataforma) if plataforma else ""
+    corte = _nome_do_corte(titulo)
+    conta = f"@{handle}" if handle else ""
+    onde = " ".join(p for p in (nome, conta) if p)
+    base = f"{corte} · {conta}" if conta else corte
+    linha = f"{corte} · {onde}" if onde else corte
+    if tipo == "postou":
+        cabeca, texto = (f"Postou no {nome}" if nome else "Postou"), base
+    elif tipo == "hora_de_postar":
+        cabeca = f"Hora de postar no {nome}" if nome else "Hora de postar"
+        if driver and driver.startswith("aparelho"):
+            falta = "o vídeo já está no celular, falta tocar em publicar"
+        else:
+            falta = "o vídeo e a legenda estão prontos na Agenda"
+        texto = f"{base}: {falta}."
+    else:
+        tipo = "falhou"
+        cabeca = f"Não saiu no {nome}" if nome else "Um post agendado não saiu"
+        porque = _motivo_curto(motivo) if motivo else ""
+        texto = f"{base}: {porque}." if porque else f"{base}."
+        linha = f"{linha}: {porque}" if porque else linha
+    _avisar(tipo, cabeca, texto, linha=linha, link=link, painel="/agenda",
+            tenant_id=tenant_id)
+
+
+#: Uma conexao vencida e um ESTADO, e nao um evento: o laco tenta a cada
+#: minuto e as metricas a cada seis horas. Um aviso por conta e por tipo
+#: dentro deste intervalo; o resto e a tela de saude da conta.
+INTERVALO_DO_AVISO_DE_CONEXAO = timedelta(hours=12)
+
+
+def _aviso_de_conexao(plataforma: Optional[str], handle: Optional[str],
+                      account_id: Optional[str], para: str, *,
+                      tenant_id: Optional[str] = None) -> None:
+    """A plataforma recusou a autorizacao guardada de uma conta (7.11).
+    `para` e "publicar" ou "medir"."""
+    nome = plataformas.nome(plataforma) if plataforma else "A plataforma"
+    conta = f"@{handle}" if handle else "a conta"
+    if plataforma == "instagram":
+        texto = (f"O Instagram recusou o token de medir {conta}. Cole um token novo em "
+                 "Configurações → contas para os números voltarem às análises.")
+    elif para == "publicar":
+        texto = (f"O {nome} recusou a autorização de {conta}: ela venceu ou foi revogada. "
+                 "Conecte de novo em Configurações → contas. Até lá, os posts dessa conta "
+                 "vão para a fila manual, e nada se perde.")
+    else:
+        texto = (f"O {nome} recusou a autorização de medir {conta}. Conecte de novo em "
+                 "Configurações → contas para os números voltarem às análises.")
+    _avisar("conexao", f"Conecte {conta} de novo", texto,
+            linha=f"{nome} {conta}: {'publicar' if para == 'publicar' else 'medir'}",
+            painel="/configuracoes/contas",
+            chave=f"conexao:{para}:{account_id or handle}",
+            intervalo=INTERVALO_DO_AVISO_DE_CONEXAO, tenant_id=tenant_id)
+
+
+def _quando_zera_a_cota(tenant_id: str) -> str:
+    """"às 05:00 de amanhã", no relogio de quem usa: a cota zera a meia-noite
+    no Pacifico, e ninguem no Brasil pensa nesse relogio."""
+    zera = publishers.quota.proximo_zero()
+    try:
+        tz = fuso_de_quem_usa.tz_do_tenant(tenant_id)
+    except Exception:  # noqa: BLE001
+        tz = timezone.utc
+    local = zera.astimezone(tz)
+    amanha = local.date() > datetime.now(timezone.utc).astimezone(tz).date()
+    return f"às {local.strftime('%H:%M')}" + (" de amanhã" if amanha else "")
+
+
+def _aviso_de_cota(*, tenant_id: Optional[str] = None) -> None:
+    """A cota de envio do YouTube acabou e o post foi para a fila manual. Um
+    aviso por dia do YouTube: o primeiro post que nao coube ja diz tudo."""
+    tenant = tenant_id or db.tenant_atual()
+    quando = _quando_zera_a_cota(tenant)
+    _avisar("cota", "A cota do YouTube acabou por hoje",
+            f"Os {publishers.quota.uploads_por_dia()} envios do dia já foram. Até a cota "
+            f"zerar, {quando}, os posts do YouTube vão para a fila manual.",
+            linha=f"YouTube: os envios do dia acabaram; zera {quando}",
+            painel="/agenda", chave=f"cota:youtube:{publishers.quota.dia_do_youtube()}",
+            intervalo=timedelta(hours=25), tenant_id=tenant)
+
+
+def _avisos_do_resultado(resultado: dict, conta, titulo: Optional[str], *,
+                         tenant_id: Optional[str] = None) -> None:
+    """Os avisos de um post que o agendador entregou ao driver: saiu, esta
+    esperando a pessoa (fila manual ou celular) ou falhou -- e, junto, a
+    conexao que venceu no caminho ou a cota que acabou."""
+    if resultado.get("conexao_vencida"):
+        _aviso_de_conexao(conta.platform, conta.handle, conta.id, "publicar",
+                          tenant_id=tenant_id)
+    status = resultado.get("status")
+    if status == "published":
+        _aviso_do_post("postou", conta.platform, conta.handle, titulo,
+                       link=resultado.get("url"), tenant_id=tenant_id)
+    elif status == "scheduled":
+        _aviso_do_post("hora_de_postar", conta.platform, conta.handle, titulo,
+                       driver=resultado.get("driver"), tenant_id=tenant_id)
+        try:
+            sem_cota = (conta.platform == "youtube" and resultado.get("driver") == "manual"
+                        and not resultado.get("conexao_vencida")
+                        and not publishers.quota.cabe()
+                        and publish_queue._conexao(conta).get("publicar"))
+        except Exception:  # noqa: BLE001
+            sem_cota = False
+        if sem_cota:
+            _aviso_de_cota(tenant_id=tenant_id)
+    elif status in ("failed", "cancelled"):
+        _aviso_do_post("falhou", conta.platform, conta.handle, titulo,
+                       motivo=resultado.get("detail"), tenant_id=tenant_id)
+
+
+#: A automacao que falha costuma falhar de novo na volta seguinte (a busca
+#: sem rede, a pasta sem permissao): um aviso por receita e por problema
+#: dentro deste intervalo. A situacao de cada volta continua na tela do canal.
+INTERVALO_DO_AVISO_DA_AUTOMACAO = timedelta(hours=6)
+
+
+def _aviso_da_automacao(canal: Optional[dict], canal_id: Optional[str], problema: str,
+                        texto: str, *, receita_id: Optional[str] = None,
+                        tenant_id: Optional[str] = None) -> None:
+    """Um problema da automacao de um canal (7.5/7.7) que pede a pessoa:
+    `problema` e a chave do tipo de problema ("busca", "corte", "ideia"...)."""
+    nome = (canal or {}).get("name") or "um canal"
+    _avisar("automacao", f"A automação de {nome} precisa de você",
+            _motivo_curto(texto, 300) + ".",
+            linha=f"{nome}: {_motivo_curto(texto, 200)}",
+            painel=f"/canais/{canal_id}/automacao" if canal_id else None,
+            chave=f"automacao:{problema}:{receita_id or canal_id}",
+            intervalo=INTERVALO_DO_AVISO_DA_AUTOMACAO, tenant_id=tenant_id)
+
+
+async def _canal_ou_nada(canal_id: Optional[str]) -> Optional[dict]:
+    """O canal, para o nome dele num aviso; None se nao der para ler."""
+    if not canal_id:
+        return None
+    try:
+        return await canais.obter(canal_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _aviso_de_aprovacao(canal: Optional[dict], canal_id: Optional[str], quantos: int,
+                        video: Optional[str], *, tenant_id: Optional[str] = None) -> None:
+    """Cortes novos na caixa de aprovacao de um canal: sem a pessoa, eles nao
+    vao para a agenda -- e a receita para de cortar quando o estoque enche."""
+    if quantos <= 0:
+        return
+    nome = (canal or {}).get("name") or "o canal"
+    quais = f"{quantos} corte{'s' if quantos != 1 else ''}"
+    de = f" de {_nome_do_corte(video, 60)}" if video else ""
+    _avisar("aprovacao", f"{quais} de {nome} para aprovar",
+            f"{quais}{de} esperando a sua aprovação. Aprovados, entram na agenda do canal.",
+            linha=f"{nome}: {quais}{de}",
+            painel=f"/canais/{canal_id}/automacao" if canal_id else None,
+            tenant_id=tenant_id)
+
+
+async def _e_da_automacao(job_id: str) -> bool:
+    """Se foi a automacao de um canal que mandou fazer este job (7.5/7.7)."""
+    try:
+        if _e_criacao(job_id) and (_ler_json_da_pasta(job_id, ARQUIVO_DA_CRIACAO)
+                                   or {}).get("receita_id"):
+            return True
+        return (await automacao.candidato_do_job(job_id)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _aviso_do_fim_do_job(job_id: str) -> None:
+    """`video_pronto` / `video_parou` de um video que a PESSOA mandou fazer
+    (7.11): cortes, serie, video de IA ou compilacao.
+
+    O que a automacao fez tem os avisos dela (aprovacao, postou, automacao), e
+    o cancelado foi escolha de quem cancelou. Nunca levanta: roda no `finally`
+    de todo job."""
+    try:
+        job = jobs.get(job_id) or {}
+        status = job.get("status")
+        if status not in ("completed", "failed") or await _e_da_automacao(job_id):
+            return
+        tenant = job.get("tenant_id") or db.tenant_atual()
+        resumo = _resumo_do_job(job_id, job)
+        painel = f"/projetos/{job_id}"
+        nome = resumo.get("title")
+        if status == "failed":
+            motivo = _motivo_curto(job.get("error") or _job_error_text(job.get("logs") or []), 140)
+            sobre = _nome_do_corte(nome, 60) if nome else "O vídeo que você mandou processar"
+            _avisar("video_parou", "Um vídeo parou",
+                    f"{sobre} parou" + (f": {motivo}." if motivo else ".")
+                    + " O log está no projeto.",
+                    linha=f"{_nome_do_corte(nome, 60) if nome else 'Um vídeo'}"
+                          + (f": {motivo}" if motivo else ""),
+                    painel=painel, tenant_id=tenant)
+            return
+        quantos = int(resumo.get("clip_count") or 0)
+        serie = resumo.get("serie")
+        if serie:
+            total = int(serie.get("partes") or quantos)
+            o_que = f"a série está pronta, com {quantos} parte{'s' if quantos != 1 else ''}"
+            if total > quantos:
+                o_que += f" de {total} (a tela do projeto diz quais faltaram)"
+            spec = series.ler_spec(os.path.join(OUTPUT_DIR, job_id)) or {}
+            if spec.get("agendada_em"):
+                o_que += " e já entrou na agenda do canal"
+        elif resumo.get("criacao") or resumo.get("compilacao"):
+            o_que = "o vídeo está pronto"
+        elif quantos == 1:
+            o_que = "1 corte pronto"
+        else:
+            o_que = f"{quantos} cortes prontos"
+        sobre = _nome_do_corte(nome, 60) if nome else "O vídeo que você mandou processar"
+        _avisar("video_pronto", "Um vídeo ficou pronto", f"{sobre}: {o_que}, nos projetos.",
+                linha=f"{_nome_do_corte(nome, 60) if nome else 'Um vídeo'}: {o_que}",
+                painel=painel, tenant_id=tenant)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Aviso do fim do projeto {job_id} nao registrado ({e})")
+
+
+async def _avisar_presas(presas: list) -> None:
+    """As publicacoes presas "subindo" que viraram "falhou" (7.6): a pessoa tem
+    de conferir na plataforma antes de tentar de novo, e o aviso diz isso."""
+    if not presas:
+        return
+    try:
+        descritas = await publish_queue.descrever(presas)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Avisos: nao consegui descrever as publicacoes presas ({e})")
+        return
+    for pub_id in presas:
+        d = descritas.get(pub_id)
+        if d is None:
+            continue
+        _aviso_do_post("falhou", d["plataforma"], d["handle"], d["titulo"],
+                       motivo=("ficou presa subindo quando o programa reiniciou; confira "
+                               "na plataforma antes de tentar de novo"),
+                       tenant_id=d["tenant_id"])
+
+
+def _numero_do_ambiente(nome: str, padrao: float) -> float:
+    try:
+        valor = float(os.environ.get(nome) or padrao)
+    except ValueError:
+        return padrao
+    return valor if valor > 0 else padrao
+
+
+#: Abaixo disto livre na pasta dos projetos, um video longo pode parar no meio:
+#: o download, o WAV e os cortes de uma live de uma hora passam de alguns GB.
+DISCO_MINIMO_GB = _numero_do_ambiente("AVISO_DISCO_MIN_GB", 5)
+#: De quanto em quanto tempo olhar o disco. Encher leva horas.
+INTERVALO_DO_DISCO = timedelta(minutes=30)
+_ultima_olhada_no_disco: dict = {"quando": None}
+
+
+def _hora_de_olhar_o_disco(agora: datetime) -> bool:
+    ultima = _ultima_olhada_no_disco["quando"]
+    return ultima is None or agora - ultima >= INTERVALO_DO_DISCO
+
+
+def _gb(valor: float) -> str:
+    return f"{valor:.1f}".replace(".", ",")
+
+
+def _olhar_o_disco(agora: Optional[datetime] = None) -> Optional[float]:
+    """Avisa o dono da instalacao quando a pasta dos projetos esta quase sem
+    espaco. Um aviso por dia. Devolve os GB livres, ou None se nao deu para
+    perguntar. Sincrono: o servidor chama numa thread."""
+    agora = agora or datetime.now(timezone.utc)
+    _ultima_olhada_no_disco["quando"] = agora
+    try:
+        livre = shutil.disk_usage(OUTPUT_DIR).free / 1024 ** 3
+    except OSError:
+        return None
+    if livre < DISCO_MINIMO_GB:
+        # O disco e da maquina, e quem cuida dela e o dono: o tenant do
+        # self-host, que e o de quem instalou (a auth da senha a ele).
+        _avisar("disco", "O disco está quase cheio",
+                f"Sobram {_gb(livre)} GB na pasta dos projetos. Abaixo de "
+                f"{DISCO_MINIMO_GB:g} GB, um vídeo longo pode parar no meio. Apague "
+                "projetos antigos na tela Projetos.",
+                linha=f"{_gb(livre)} GB livres na pasta dos projetos",
+                painel="/projetos", chave="disco", intervalo=timedelta(hours=24),
+                tenant_id=db.SELF_HOST_TENANT_ID)
+    return livre
+
+
+async def _vigiar_os_posts(agora: Optional[datetime] = None) -> dict:
+    """O vigia do post perdido (7.11): para cada tenant que configurou os
+    avisos, deixa agendado no ntfy o aviso do proximo post agendado -- que so
+    chega ao celular se o motor nao estiver rodando para substitui-lo. A regra
+    esta em `avisos.vigiar`; aqui, o alvo de cada um. Devolve
+    `{tenant: o que aconteceu}`. Nunca levanta."""
+    feito: dict = {}
+    try:
+        configurados = await asyncio.to_thread(avisos.tenants)
+        if not configurados:
+            return feito
+        proximos = await publish_queue.proximas_agendadas(agora)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Vigia dos avisos: nao consegui ler a agenda ({e})")
+        return feito
+    for tenant in configurados:
+        alvo = proximos.get(tenant)
+        if alvo:
+            alvo = {**alvo, "plataforma_nome": plataformas.nome(alvo["plataforma"])}
+        feito[tenant] = await asyncio.to_thread(avisos.vigiar, tenant, alvo, agora)
+    return feito
+
+
+async def _laco_dos_avisos():
+    """Manda o que esta na fila dos avisos e, de tempos em tempos, olha o
+    disco. A rede e o disco vao numa thread."""
+    while True:
+        await asyncio.sleep(INTERVALO_DOS_AVISOS)
+        if _hora_de_olhar_o_disco(datetime.now(timezone.utc)):
+            try:
+                await asyncio.to_thread(_olhar_o_disco)
+            except Exception as e:  # noqa: BLE001
+                print(f"⚠️  Avisos: nao consegui olhar o disco ({e})")
+        if not avisos.na_fila():
+            continue
+        try:
+            feito = await asyncio.to_thread(avisos.despachar)
+            if feito["erros"]:
+                print(f"⚠️  Avisos no celular: {feito['mensagens']} enviada(s), "
+                      f"erro(s): {', '.join(sorted(set(feito['erros'])))}")
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️  Laco dos avisos: {type(e).__name__}: {e}")
+
+
+def _tela_dos_avisos(tenant_id: str) -> dict:
+    return avisos.para_a_tela(tenant_id)
+
+
+@app.get("/api/avisos")
+async def ver_avisos():
+    """A configuracao dos avisos (sem o token), os tipos, os avisos dos
+    ultimos 7 dias, a contagem do dia e o vigia. Ver `avisos.py`."""
+    return await asyncio.to_thread(_tela_dos_avisos, db.tenant_atual())
+
+
+@app.put("/api/avisos")
+async def guardar_avisos(request: Request):
+    """Liga, desliga, troca o topico, o servidor, o token ou os tipos.
+
+    O painel escreve a frase de cada recusa; aqui sai so o codigo
+    (`avisos.AvisosInvalidos`). So JSON (`_corpo_json` confere).
+    """
+    corpo = await _corpo_json(request)
+    mudancas = {c: corpo[c] for c in CAMPOS_DOS_AVISOS if c in corpo}
+    tenant = db.tenant_atual()
+    try:
+        await asyncio.to_thread(avisos.guardar, tenant, mudancas)
+    except avisos.AvisosInvalidos as e:
+        return JSONResponse(status_code=422, content={"detail": {"erro": e.codigo}})
+    return await asyncio.to_thread(_tela_dos_avisos, tenant)
+
+
+@app.post("/api/avisos/sortear")
+async def sortear_topico_dos_avisos(request: Request):
+    """Um topico novo, sorteado e ja guardado.
+
+    O primeiro liga os avisos -- e o botao "criar meu topico". Trocar um que ja
+    existe (porque vazou, ou para recomecar) mantem ligado ou desligado como
+    estava, e o celular deixa de receber ate assinar o novo: o painel pergunta
+    antes.
+    """
+    _exigir_json(request)
+    tenant = db.tenant_atual()
+
+    def _sortear():
+        atual = avisos.config(tenant)
+        ligado = True if not atual["topico"] else atual["ligado"]
+        avisos.guardar(tenant, {"topico": avisos.sortear_topico(), "ligado": ligado})
+        return _tela_dos_avisos(tenant)
+
+    return await asyncio.to_thread(_sortear)
+
+
+@app.post("/api/avisos/testar")
+async def testar_avisos(request: Request):
+    """Manda um aviso agora, fora da fila: o "chegou no celular?" da tela."""
+    _exigir_json(request)
+    tenant = db.tenant_atual()
+    resultado = await asyncio.to_thread(avisos.testar, tenant)
+    return {"teste": resultado, **(await asyncio.to_thread(_tela_dos_avisos, tenant))}
+
+
+@app.get("/api/saude")
+async def saude_das_contas():
+    """A saude de cada conta (7.11): a conexao que a plataforma recusou, o video
+    que ela marcou, os posts que falharam, a cota, a queda de alcance -- em
+    codigos que o painel traduz (`saude.py`). As contas com problema vem
+    primeiro."""
+    agora = datetime.now(timezone.utc)
+    try:
+        contas = await publish_queue.listar_contas()
+        resumos = await publish_queue.resumo_por_conta(agora)
+        marcas = await publish_queue.marcas_ativas()
+        galhos = await publish_queue.galhos_publicados()
+    except Exception as e:
+        raise _erro_da_fila(e)
+    return saude.das_contas(contas, agora=agora, resumos=resumos, marcas=marcas,
+                            galhos=galhos, cota=publishers.quota.estado())
+
+
+#: O tamanho da pasta dos projetos e uma varredura de milhares de arquivos:
+#: medido numa thread e guardado por alguns minutos.
+VALIDADE_DO_TAMANHO_DOS_PROJETOS = timedelta(minutes=10)
+_tamanho_dos_projetos: dict = {"quando": None, "bytes": None}
+
+
+def _tamanho_da_pasta(caminho: str) -> int:
+    total = 0
+    for raiz, _pastas, arquivos in os.walk(caminho):
+        for nome in arquivos:
+            try:
+                total += os.lstat(os.path.join(raiz, nome)).st_size
+            except OSError:
+                continue
+    return total
+
+
+def _disco_para_a_tela(agora: datetime) -> dict:
+    saida = {"livre": None, "total": None, "projetos": None, "minimo_gb": DISCO_MINIMO_GB}
+    try:
+        uso = shutil.disk_usage(OUTPUT_DIR)
+        saida["livre"], saida["total"] = uso.free, uso.total
+    except OSError:
+        pass
+    guardado = _tamanho_dos_projetos
+    if guardado["quando"] is None or agora - guardado["quando"] > VALIDADE_DO_TAMANHO_DOS_PROJETOS:
+        guardado["bytes"], guardado["quando"] = _tamanho_da_pasta(OUTPUT_DIR), agora
+    saida["projetos"] = guardado["bytes"]
+    return saida
+
+
+def _uso_para_a_tela(tenant_id: str, agora: datetime) -> dict:
+    ia = llm_cascade.describe()
+    zera_ia = (agora + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    token, conta = midia_ia.credenciais_cloudflare()
+    tela_dos_avisos = avisos.para_a_tela(tenant_id, agora)
+    return {
+        # As IAs de texto da cascata (ADR-011), com o que o dia ja gastou de
+        # cada uma; os tetos sao os do free tier, e zeram a meia-noite UTC.
+        "ia": {"provedores": ia["providers"], "zera_em": zera_ia.isoformat()},
+        # As imagens (Cloudflare) e a voz (Gemini) da criacao por IA (7.7).
+        "midia": {**_cota_de_midia(), "imagens_configuradas": bool(token and conta),
+                  "voz_configurada": bool(midia_ia.chave_gemini())},
+        # Os envios, as buscas e as outras chamadas do YouTube (7.3a).
+        "youtube": publishers.quota.estado(),
+        # Os avisos no celular: o teto nosso, abaixo das 250 do ntfy.sh.
+        "avisos": {"ligado": tela_dos_avisos["config"]["ligado"],
+                   **tela_dos_avisos["envio"]},
+        "disco": _disco_para_a_tela(agora),
+    }
+
+
+@app.get("/api/uso")
+async def uso_e_limites():
+    """Uso e limites (7.11): o que o dia ja gastou de cada cota gratuita e o
+    disco. Os numeros que a tela de Configuracoes prometia desde a 7.1."""
+    agora = datetime.now(timezone.utc)
+    return await asyncio.to_thread(_uso_para_a_tela, db.tenant_atual(), agora)
 
 
 async def _agendar_itens(job_id: str, escolhidos: list, contas: list) -> tuple:
@@ -7582,6 +8190,13 @@ async def _automacao_depois_do_job(job_id: str) -> None:
                 "o corte foi cancelado" if status == "cancelled" else "o corte falhou")
             await automacao.marcar_candidato(candidato.id, "falhou", motivo=motivo)
             await automacao.anotar(receita.id, situacao=f"o último corte falhou: {motivo[:200]}")
+            if status != "cancelled":
+                # Cancelado e escolha de quem cancelou; falhar, nao.
+                _aviso_da_automacao(
+                    await _canal_ou_nada(receita.channel_id), receita.channel_id, "corte",
+                    f"o corte de {_nome_do_corte(candidato.title, 60)} falhou "
+                    f"({_motivo_curto(motivo, 120)}); a receita segue com o próximo vídeo",
+                    receita_id=receita.id)
             return
         canal = await canais.obter(receita.channel_id)
         spec = receitas.normalizar(receita.spec_json)
@@ -7594,6 +8209,7 @@ async def _automacao_depois_do_job(job_id: str) -> None:
         if canal and canal["requires_approval"]:
             novas = await automacao.criar_aprovacoes(canal["id"], [c.id for c in cortes])
             situacao = f"{novas} corte(s) esperando a sua aprovação"
+            _aviso_de_aprovacao(canal, canal["id"], novas, candidato.title)
         else:
             indices = [int((c.rubric_json or {}).get("clip_index") or 0) for c in cortes]
             feito = await _agendar_cortes_no_canal(receita.channel_id, job_id, indices)
@@ -7804,6 +8420,9 @@ async def _cuidar_da_receita(recipe_id: str, tenant_id: str, *,
         if forcar_busca or _pode_buscar(receita.state_json, agora):
             achou = await _buscar(receita, spec, canal)
             if achou.get("erro"):
+                _aviso_da_automacao(canal, canal["id"], "busca",
+                                    f"a busca de vídeos falhou ({_motivo_curto(achou['erro'], 140)})",
+                                    receita_id=receita.id)
                 return f"a busca falhou: {achou['erro']}"
             candidato = await automacao.proximo_candidato(receita.id)
         else:
@@ -7830,6 +8449,11 @@ async def _uma_volta_da_automacao(agora: Optional[datetime] = None) -> dict:
             except Exception as e:
                 situacao = f"erro: {type(e).__name__}: {e}"
                 print(f"⚠️  Automacao: a receita {r['id']} explodiu ({e})")
+                db.usar_tenant(r["tenant_id"])
+                _aviso_da_automacao(await _canal_ou_nada(r.get("channel_id")),
+                                    r.get("channel_id"), "erro",
+                                    f"a receita parou com um erro ({_motivo_curto(e, 140)})",
+                                    receita_id=r["id"], tenant_id=r["tenant_id"])
             feito[r["id"]] = situacao
             await automacao.anotar(r["id"], situacao=situacao,
                                    ultima_volta=datetime.now(timezone.utc).isoformat(timespec="seconds"))
@@ -9668,6 +10292,12 @@ async def _cuidar_da_receita_ia(receita, canal: dict, tenant_id: str, agora: dat
             puladas.append(criando["ideia"])
         await automacao.anotar(receita.id, criando=None, puladas=puladas[-200:])
         print(f"🤖 Automacao ({canal['name']}): {titulo} {motivo[:200]}")
+        if existe and status != "cancelled":
+            # Apagado ou cancelado foi a pessoa; parar tres vezes, nao.
+            _aviso_da_automacao(canal, canal["id"], "ideia",
+                                f"o vídeo {titulo} parou {tentativas} vezes e foi pulado "
+                                f"({_motivo_curto(motivo, 120)})", receita_id=receita.id,
+                                tenant_id=tenant_id)
         return f"{titulo} {motivo[:200]}; a próxima volta cria o seguinte"
 
     agenda = canal["ajustes"]["agenda_efetiva"]
@@ -9748,8 +10378,9 @@ async def _ia_depois_do_job(job_id: str) -> None:
         if not cortes:
             situacao = f"{titulo} ficou pronto, mas não entrou no banco; ele está nos projetos"
         elif canal and canal["requires_approval"]:
-            await automacao.criar_aprovacoes(canal["id"], [c.id for c in cortes])
+            novas = await automacao.criar_aprovacoes(canal["id"], [c.id for c in cortes])
             situacao = f"{titulo} esperando a sua aprovação"
+            _aviso_de_aprovacao(canal, canal["id"], novas, roteiro.get("titulo") or ideia)
         else:
             indices = [int((c.rubric_json or {}).get("clip_index") or 0) for c in cortes]
             feito = await _agendar_cortes_no_canal(receita.channel_id, job_id, indices)
@@ -10587,6 +11218,10 @@ async def publicar_cortes(req: PublicarIn, request: Request):
             if (req.job_id, item.clip.index) in sem_traducao:
                 resultado = {**resultado,
                              "detail": f"{resultado.get('detail') or ''} — {SEM_TRADUCAO}".strip(" —")}
+            if resultado.get("conexao_vencida"):
+                # A conexao venceu no meio, e o post foi para a fila manual. A
+                # tela mostra o resultado; o aviso fica para quem nao viu (7.11).
+                _aviso_de_conexao(conta.platform, conta.handle, conta.id, "publicar")
             resultados.append({**base, **resultado})
 
     publicados = sum(1 for r in resultados if r.get("ok"))

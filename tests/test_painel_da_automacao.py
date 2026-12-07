@@ -230,7 +230,7 @@ def test_a_aba_automacao_nao_e_mais_em_breve():
     # Nem nas Ferramentas (a busca mora na receita do canal), nem no
     # formulario do canal, que prometia a automacao "na etapa 7.5".
     assert "etapa=\"7.5\"" not in _fonte("pages", "Ferramentas.jsx")
-    assert "/automacao`" in _fonte("pages", "Ferramentas.jsx")
+    assert 'aba="automacao"' in _fonte("pages", "Ferramentas.jsx")
     assert "etapa 7.5" not in _fonte("components", "FormularioDoCanal.jsx")
 
 

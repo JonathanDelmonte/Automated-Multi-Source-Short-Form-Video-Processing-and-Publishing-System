@@ -6,8 +6,8 @@ import { hrefDe } from '../lib/rota';
 import { PLATAFORMAS } from '../lib/plataformas';
 import TokenDoInstagram from './TokenDoInstagram';
 import {
-  DESCRICAO_DOS_TIPOS, aceitaToken, empresaDe, mensagemDe, origemDoMotor, tiposDaConta,
-  tiposQueFaltamNoPrograma, voltaPossivel,
+  DESCRICAO_DOS_TIPOS, aceitaToken, empresaDe, fraseDoVencido, mensagemDe, origemDoMotor, tiposDaConta,
+  tiposQueFaltamNoPrograma, tiposVencidos, voltaPossivel,
 } from '../lib/conexoes';
 
 // O "conectar" de uma conta (etapa 7.3). No YouTube e no TikTok, dois
@@ -101,6 +101,8 @@ export default function ConexaoDaConta({ conta, aplicativo, aoMudar }) {
   const tipos = tiposDaConta(conta).map((id) => ({ id, ...DESCRICAO_DOS_TIPOS[plataforma][id] }));
   if (tipos.length === 0) return null;
   const faltamNoPrograma = tiposQueFaltamNoPrograma(conta);
+  // A plataforma recusou a credencial guardada (7.11): "conectar de novo".
+  const vencidos = tiposVencidos(conta);
   const empresa = empresaDe(plataforma);
   const origem = origemDoMotor(API_BASE_URL, window.location.origin);
   const podeVoltar = voltaPossivel(origem, plataforma);
@@ -179,6 +181,7 @@ export default function ConexaoDaConta({ conta, aplicativo, aoMudar }) {
             );
           }
           if (!aplicativoPronto || !podeVoltar) return null;
+          const vencido = vencidos.includes(t.id);
           return (
             <button
               key={t.id}
@@ -186,14 +189,25 @@ export default function ConexaoDaConta({ conta, aplicativo, aoMudar }) {
               title={t.dica}
               onClick={() => conectar(t.id)}
               disabled={esperando === t.id}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-rule2 text-ink2 hover:text-ink hover:border-[color:var(--color-accent)]"
+              data-vencido={vencido ? t.id : undefined}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${vencido
+                ? 'border-[color:var(--color-danger)] text-danger hover:text-ink'
+                : 'border-rule2 text-ink2 hover:text-ink hover:border-[color:var(--color-accent)]'}`}
             >
               {esperando === t.id ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
-              {esperando === t.id ? `esperando o ${empresa}…` : t.botao}
+              {esperando === t.id
+                ? `esperando o ${empresa}…`
+                : (vencido ? t.botao.replace('conectar', 'conectar de novo') : t.botao)}
             </button>
           );
         })}
       </div>
+      {vencidos.map((tipo) => (
+        <p key={tipo} className="text-danger leading-snug flex gap-1" data-aviso-vencido={tipo}>
+          <Unplug size={12} className="shrink-0 mt-0.5" />
+          <span>{fraseDoVencido(tipo, PLATAFORMAS[plataforma]?.nome)}</span>
+        </p>
+      ))}
       {soPrivado && (
         <p className="text-muted flex gap-1">
           <Lock size={12} className="shrink-0 mt-0.5" />

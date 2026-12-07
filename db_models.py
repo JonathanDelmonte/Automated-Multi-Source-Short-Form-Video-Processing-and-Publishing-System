@@ -462,6 +462,53 @@ class PublicationPost(Base, TenantScoped):
     )
 
 
+#: O que a plataforma pode dizer de um post que ja foi ao ar (7.11): `recusado`
+#: (o YouTube rejeitou -- direitos autorais, termos de uso...), `apagado` (o
+#: YouTube diz que o video foi apagado), `falhou` (o processamento falhou depois
+#: do envio) e `sumiu` (a consulta nao acha mais o video).
+FLAG_KINDS = ("recusado", "apagado", "falhou", "sumiu")
+
+
+class PublicationFlag(Base, TenantScoped):
+    """O que a plataforma marcou num post que ja tinha ido ao ar (7.11).
+
+    E a "reclamacao" e o "strike" da saude das contas: o coletor de metricas
+    pergunta ao YouTube o estado de cada video junto com os numeros (a mesma
+    chamada `videos.list`, sem unidade a mais), e o video que nao esta de pe
+    vira uma linha aqui -- e um aviso no celular, uma vez. Uma linha por
+    publicacao: a mesma marca vista de novo so atualiza `seen_at`; uma marca
+    diferente troca o motivo e avisa de novo; o video que volta (a reivindicacao
+    foi retirada) ganha `cleared_at`.
+
+    **Tabela nova, e nao colunas em `publications`**, pela regra da Fase 7.
+    """
+    __tablename__ = "publication_flags"
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    publication_id: Mapped[str] = mapped_column(ID, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # O motivo como a plataforma o escreve (`copyright`, `termsOfUse`): a frase
+    # em portugues sai na hora de mostrar, e o codigo fica para quem precisar.
+    reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now())
+    seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=func.now())
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE",
+                             name="fk_publication_flags_tenant"),
+        ForeignKeyConstraint(["tenant_id", "publication_id"],
+                             ["publications.tenant_id", "publications.id"],
+                             ondelete="CASCADE", name="fk_publication_flags_publication"),
+        UniqueConstraint("tenant_id", "publication_id",
+                         name="uq_publication_flags_tenant_publication"),
+        CheckConstraint(f"kind in {FLAG_KINDS}", name="ck_publication_flags_kind"),
+        Index("ix_publication_flags_tenant_id_id", "tenant_id", "id", unique=True),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # 9. metrics -- "parece superflua agora e e a tabela mais valiosa do projeto"
 # --------------------------------------------------------------------------- #
@@ -1206,7 +1253,7 @@ class DeviceScript(Base, TenantScoped):
 #: compara esta lista com o metadata e falha se um modelo novo ficar de fora.
 TENANT_SCOPED_TABLES = (
     "users", "accounts", "templates", "sources", "jobs", "clips",
-    "publications", "publication_posts", "metrics", "metric_details",
+    "publications", "publication_posts", "publication_flags", "metrics", "metric_details",
     "channels", "channel_accounts", "channel_jobs",
     "channel_settings", "recipes", "candidates", "source_licenses", "clip_approvals",
     "series", "series_parts", "series_playlists", "series_playlist_items",

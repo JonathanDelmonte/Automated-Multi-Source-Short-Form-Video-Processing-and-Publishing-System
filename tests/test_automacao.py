@@ -28,6 +28,7 @@ db = pytest.importorskip("db")
 db_models = pytest.importorskip("db_models")
 db_seed = pytest.importorskip("db_seed")
 job_registry = pytest.importorskip("job_registry")
+import avisos
 import fuso
 import licencas
 import template
@@ -269,6 +270,11 @@ class TestLacoDoCanalInfantil:
         corre(lambda: app_module._automacao_depois_do_job(job_id))
         # Nada na agenda: os cortes estao na caixa de aprovacao.
         assert _chama("GET", "/api/publicacoes").json()["publicacoes"] == []
+        # E o celular avisa (7.11): sem a pessoa, eles nao saem.
+        (aviso,) = [a for a in avisos.recentes(db.SELF_HOST_TENANT_ID)
+                    if a["tipo"] == "aprovacao"]
+        assert aviso["titulo"] == "2 cortes de Canal infantil para aprovar"
+        assert aviso["painel"] == f"/canais/{canal['id']}/automacao"
         caixa = _chama("GET", f"/api/aprovacoes?canal={canal['id']}").json()["aprovacoes"]
         assert len(caixa) == 2
         assert caixa[0]["clip"]["video_url"].startswith(f"/videos/{job_id}/")
@@ -312,6 +318,11 @@ class TestLacoDoCanalInfantil:
         corre(lambda: app_module._automacao_depois_do_job(job_id))
         falhou = _candidatos(canal["id"], "falhou")
         assert falhou and "download" in falhou[0]["reason"]
+        # Um aviso da automacao (7.11), e nao o "um video parou" de quem
+        # mandou processar a mao: o projeto e da receita.
+        corre(lambda: app_module._aviso_do_fim_do_job(job_id))
+        tipos = [a["tipo"] for a in avisos.recentes(db.SELF_HOST_TENANT_ID)]
+        assert tipos == ["automacao"]
 
     def test_um_video_de_cada_vez(self, ambiente, busca):
         canal = _canal()

@@ -372,8 +372,8 @@ class TestFila:
 
 class TestUploadNaoTrancaOLoop:
 
-    def _corpo_de_publicar(self):
-        """A arvore sintatica de `publish_queue.publicar`.
+    def _funcoes(self):
+        """As arvores sintaticas das funcoes de `publish_queue`, por nome.
 
         Le o AST, e nao o texto: a primeira versao deste teste procurava
         "asyncio.run" na fonte e quebrava por causa do COMENTARIO que explica
@@ -382,10 +382,8 @@ class TestUploadNaoTrancaOLoop:
         import ast
         import pathlib as _p
         arvore = ast.parse(_p.Path("publish_queue.py").read_text(encoding="utf-8"))
-        for no in ast.walk(arvore):
-            if isinstance(no, ast.AsyncFunctionDef) and no.name == "publicar":
-                return no
-        raise AssertionError("publish_queue.publicar mudou de forma")
+        return {no.name: no for no in ast.walk(arvore)
+                if isinstance(no, (ast.AsyncFunctionDef, ast.FunctionDef))}
 
     def _chamadas(self, no):
         import ast
@@ -395,14 +393,35 @@ class TestUploadNaoTrancaOLoop:
                 nomes.add(ast.unparse(filho.func))
         return nomes
 
+    def _caminho_do_envio(self):
+        """`publicar` e `publicar_reservada`, e o `_enviar` que as duas chamam
+        para subir o arquivo (7.11: e ele que leva o post a fila manual quando
+        a plataforma recusa a conexao no meio)."""
+        funcoes = self._funcoes()
+        for nome in ("publicar", "publicar_reservada", "_enviar"):
+            if nome not in funcoes:
+                raise AssertionError(f"publish_queue.{nome} mudou de forma")
+        return funcoes
+
+    def test_as_duas_portas_sobem_pelo_mesmo_envio(self):
+        funcoes = self._caminho_do_envio()
+        for nome in ("publicar", "publicar_reservada"):
+            assert "_enviar" in self._chamadas(funcoes[nome]), nome
+
     def test_publish_vai_para_um_executor(self):
         """`publish()` e sincrono (ADR-010) e sobe arquivo pela rede. Rodar no
         loop travaria o polling de todo mundo durante o upload."""
-        chamadas = self._chamadas(self._corpo_de_publicar())
-        assert any("run_in_executor" in c for c in chamadas)
+        envio = self._caminho_do_envio()["_enviar"]
+        chamadas = [c for c in self._chamadas(envio) if "run_in_executor" in c]
+        assert chamadas
+        # E nenhum `.publish(` chamado direto no loop, fora do executor.
+        import ast
+        diretas = [ast.unparse(f.func) for f in ast.walk(envio)
+                   if isinstance(f, ast.Call) and ast.unparse(f.func).endswith(".publish")]
+        assert diretas == []
 
     def test_e_o_banco_nao_vai(self):
         """Um `asyncio.run` dentro da thread criaria um SEGUNDO loop, e o
         engine async do SQLAlchemy pertence ao loop que o criou."""
-        chamadas = self._chamadas(self._corpo_de_publicar())
-        assert "asyncio.run" not in chamadas
+        for no in self._caminho_do_envio().values():
+            assert "asyncio.run" not in self._chamadas(no), no.name

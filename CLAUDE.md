@@ -98,7 +98,7 @@ herdado do upstream permanece como esta -- nao traduzir em massa.
 | `docs/PLANO-DA-PLATAFORMA.md` | Fase 7 em diante (aprovado em 26-set-2026): a plataforma organizada por canal -- mapa das telas, modelo de dados, etapas 7.1 a 7.10, as decisoes do autor e o registro das conversas com as palavras dele |
 | `docs/PLANO-TECNICO.md` | documento de origem v2: arquitetura, o *que* e o *porque* |
 | `docs/AUDITORIA-VERIFICACAO.md` | verificacao das premissas do plano, com fontes |
-| `docs/DECISOES.md` | ADR-001 a 016 |
+| `docs/DECISOES.md` | ADR-001 a 017 |
 | `docs/OPORTUNIDADES.md` | o que a ferramenta faz alem do plano, o que o plano preve e ela nao faz, e o que preservar ao trocar o frontend |
 | `docs/MAPA-DOS-ESTAGIOS.md` | onde mora cada estagio 01-07, e o desenho CLI+fila do upstream |
 | `docs/COMO-EXECUTAR.md` | passo a passo para rodar na maquina do autor, com as armadilhas |
@@ -1252,6 +1252,10 @@ portrait clip cannot reproduce the shrink either.
 | GET/POST | `/api/agenda`, `/api/agendar` | A agenda em vigor (`?canal=` a de um canal), e agendar um projeto numa conta ou no canal |
 | GET/POST | `/api/metricas`, `/api/metricas/coletar` | As leituras coletadas (as três plataformas), e "medir agora" |
 | GET | `/api/tempo` | Onde vai o tempo de processamento |
+| GET/PUT | `/api/avisos` | Os avisos no celular (7.11): a configuracao (sem o token), os tipos, os da semana e o vigia; salvar |
+| POST | `/api/avisos/sortear`, `/api/avisos/testar` | Sorteia o topico (o primeiro liga os avisos); manda um aviso de teste agora |
+| GET | `/api/saude` | A saude de cada conta, em codigos (`saude.py`) |
+| GET | `/api/uso` | Uso e limites do dia: IAs, cota do YouTube, criacao por IA, avisos e disco |
 | GET | `/api/calibracao` | O que a rubrica do modelo acertou (por canal e plataforma, `?canal=&plataforma=`) |
 | GET | `/api/analises`, `/api/analises/canais`, `/api/analises/hoje` | As análises de um canal (ou de todos, por plataforma), os canais lado a lado e os números do dia |
 | POST | `/api/asr/aquecer` | Sobe o modelo de transcricao na placa (o painel chama enquanto aberto) |
@@ -3398,6 +3402,98 @@ autor, que ainda nao chegou):
   `CarregamentoDosCortes` embaixo da barra dos estagios, no projeto. As regras
   puras moram em `lib/qualidade.js`, conferidas no `node` contra o motor
   (`tests/test_painel_da_qualidade.py`).
+
+**Os avisos, a saude das contas e o uso** (`avisos.py`, `saude.py`,
+`/api/avisos*`, `/api/saude`, `/api/uso`; etapa 7.11, ADR-017):
+
+- **O canal e o ntfy** (ADR-017): o app do celular assina um TOPICO, e o motor
+  faz um POST com JSON. Stdlib pura, com a rede so em `_publicar` e
+  `_cancelar`. A configuracao mora em `DATA_DIR/avisos.json` (0600; o token
+  nunca volta ao site, `publico()`), e o historico e o estado de cada tenant em
+  `DATA_DIR/avisos/`. Ligado ou nao o celular, o aviso existe: o Inicio le o
+  historico.
+- **O topico e a senha**: quem sabe o nome le os avisos. O sorteado tem quatro
+  palavras sem acento e dois digitos; nome com menos de `TOPICO_MINIMO` (12)
+  e recusado. **Nada de segredo no aviso**, porque ele passa pelo servidor de
+  outra pessoa: `_link_publico` so deixa link https sem `mt=`, e o motivo de uma
+  falha passa por `app._motivo_curto` (`_SEGREDOS_NO_ERRO`: a query de uma URL
+  -- e la que o Instagram poe o `access_token` --, portador, `token=`/`key=`
+  soltos ou num JSON citado, e caminho de arquivo, que no Windows diz o nome do
+  usuario). Ha teste para cada um.
+- **`app._avisar` nunca levanta**: o aviso e efeito colateral de quem esta no
+  meio de outra coisa (publicar, coletar, o fim do job). O que e ESTADO -- a
+  conexao vencida, a cota, o disco -- passa `chave` + `intervalo` e avisa uma
+  vez, nao a cada volta do laco.
+- **Toda leitura e escrita dos arquivos dos avisos passa pela `_trava`, e a
+  rede nunca**: no Windows (o ajudante), o `os.replace` de quem grava falha com
+  PermissionError enquanto outra thread tem o arquivo aberto para ler. Leitura
+  nova fora da trava volta a abrir esse buraco, que no Linux nao aparece --
+  `test_a_leitura_espera_quem_esta_gravando` falha antes.
+- **O teto e nosso, abaixo do deles**: `AVISOS_POR_DIA` (80) contra os 250 por
+  IP do ntfy.sh. Os do mesmo tipo que chegam juntos saem numa mensagem so
+  (`mensagens`), a fila desiste depois de 30 min (`VALIDADE_NA_FILA`) e de 3
+  tentativas, e o 429 com `42908` (o dia acabou no ntfy) para tudo ate a
+  meia-noite UTC -- com a frase na tela. O laco (`_laco_dos_avisos`,
+  `AVISOS_TICK_SECONDS`, 15) manda a fila e olha o disco a cada 30 min; abaixo
+  de `AVISO_DISCO_MIN_GB` (5) livres, avisa o dono uma vez por dia.
+- **O vigia do post perdido** (`avisos.vigiar`, chamado no fim de cada volta do
+  agendador): deixa AGENDADO no ntfy o aviso do proximo post, para
+  `FOLGA_DO_VIGIA` (30 min) depois da hora dele, sempre com o mesmo
+  `sequence_id`. Cada post que sai muda o alvo e o aviso e SUBSTITUIDO, sem
+  nunca chegar; com o PC desligado, ninguem substitui, e o ntfy entrega. Na
+  volta, o motor ve que o agendado ja disparou e avisa "voltou". **So publica
+  quando o alvo muda** -- o laco roda a cada minuto e cada pedido conta nas 250
+  do dia --, e depois de resposta ruim espera `ESPERA_DO_VIGIA` (15 min). O post
+  atrasado nao e alvo: ele ja esta com a trava da 7.3a.
+- **`saude.py` e puro e devolve CODIGOS**; quem escreve e o painel
+  (`lib/saude.js`). Tres niveis, e a conta fica com o pior item. **A queda de
+  alcance e a unica conclusao tirada de numero**, e tem trava como as analises:
+  `BASE_MINIMA` (500 views na semana anterior) e `QUEDA_MINIMA` (metade), e o
+  item leva quantos posts sairam em cada semana. `FALHAS_PARA_PROBLEMA` (3 em 7
+  dias): uma falha e acaso, tres sao padrao.
+- **A autorizacao recusada fica MARCADA na credencial**
+  (`publishers.base.marcar_vencida`, um `"vencido": "1"` no arquivo do cofre; no
+  `env`, na memoria). O `invalid_grant` do Google e do TikTok vira
+  `ConexaoVencida`; com a marca, `_conexao` diz `publicar_vencido` /
+  `medir_vencido`, a cascata trata a conta como nao conectada (fila manual, nada
+  se perde) e o botao do painel vira "conectar de novo". Reconectar regrava a
+  credencial sem a marca. Sem ela, a conta seguiria "conectada" falhando todo
+  post.
+- **Marca so a credencial que foi recusada**: a recusa chega depois de uma ida
+  a plataforma, e nesse meio a pessoa pode ter conectado de novo ou
+  desconectado. `marcar_vencida` rele o cofre e nao mexe se o refresh token ja
+  e outro (gravaria a conexao velha por cima da nova) nem se o arquivo sumiu
+  (ressuscitaria a desconectada). Por isso **quem chama passa o segredo QUE
+  USOU, nunca um relido do cofre** -- relido, ele casa sempre e a conferencia
+  vira enfeite. O driver do TikTok acompanha a troca do token em `em_uso`.
+- **A "reclamacao" e o "strike" sao o estado de cada video**
+  (`publication_flags`, migracao `b1f6d3a8e472`): o coletor le `status` junto
+  com os numeros (`metrics_collector.parse_situacao`: `rejected`, `deleted`,
+  `failed`, ou a lista vazia, que e `sumiu`). **Resposta torta e None, nunca
+  "recusado"**. Marca nova avisa uma vez (`recusado`); o video que volta de pe
+  ganha `cleared_at`. Tabela nova, e nao coluna, pela regra da Fase 7.
+- **`/api/uso` so le**: `llm_cascade.describe()` (a linha da IA e o teto de
+  tokens OU de chamadas que esta mais perto de acabar; o `ready` falso do teto
+  POR MINUTO nao pinta a barra), a cota do YouTube, a da midia de IA, os avisos
+  do dia e o disco. O tamanho da pasta dos projetos e uma varredura: medido numa
+  thread e guardado 10 min (`VALIDADE_DO_TAMANHO_DOS_PROJETOS`).
+- **O `PUT /api/avisos` saiu com 500 na primeira versao**, e a causa vale para
+  todo endpoint novo: um `_corpo_json` sincrono novo tinha o nome do
+  `async def _corpo_json(request)` que ja existia mais abaixo no `app.py`, e o de
+  baixo vencia -- em Python, a segunda definicao de nivel de modulo apaga a
+  primeira sem aviso. Nenhum teste passava pelo HTTP. **Antes de criar helper no
+  `app.py`, procurar o nome**; e endpoint novo ganha teste pelo `ASGITransport`
+  (`tests/test_avisos_no_motor.py::TestTelas`).
+- **No painel**: `AvisosNoCelular.jsx` (Configuracoes -> avisos no celular: os
+  tres passos, o que avisar, o avancado), `AvisosRecentes.jsx` e
+  `SaudeNoInicio.jsx` no Inicio, a saude no `PublicacoesTab` (secao contas) e
+  `UsoELimites.jsx`; as regras em `lib/avisos.js`, `lib/saude.js` e
+  `lib/uso.js`, conferidas no `node` contra o motor
+  (`tests/test_painel_dos_avisos.py`). **A caixa de marcar muda na hora**
+  (`comEscolha`) e volta se o motor recusar: so mudando na resposta, ela parecia
+  nao ter sido clicada. `destinoDoAviso` so abre link https e caminho interno
+  (`/x`, nunca `//x`). Motor de antes da 7.11 responde 404, e o painel esconde
+  os blocos do Inicio e manda atualizar nas Configuracoes.
 
 **O painel da 7.1** (`dashboard/src/pages/`, `lib/rota.js`, `lib/painel.js`):
 

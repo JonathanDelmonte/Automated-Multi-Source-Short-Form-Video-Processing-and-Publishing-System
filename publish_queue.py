@@ -102,8 +102,14 @@ def _conexao(linha) -> dict:
         import metricas_tiktok
         from publishers import tiktok_api
         conta = conta_para_driver(linha)
-        return {"publicar": vault.existe(tiktok_api.ref_de(conta), tiktok_api.CAMPOS),
-                "medir": metricas_tiktok.credencial(linha.handle) is not None,
+        ref = tiktok_api.ref_de(conta)
+        tem = vault.existe(ref, tiktok_api.CAMPOS)
+        venceu = tem and publishers.vencida(ref)
+        medir = metricas_tiktok.situacao(linha.handle)
+        # `*_vencido` (7.11): a plataforma recusou a credencial guardada, e a
+        # tela pede para conectar de novo em vez de oferecer "conectar".
+        return {"publicar": tem and not venceu, "publicar_vencido": venceu,
+                "medir": medir == "conectado", "medir_vencido": medir == "vencido",
                 "tipos": tipos}
     if linha.platform == "instagram":
         import metricas_instagram
@@ -114,8 +120,11 @@ def _conexao(linha) -> dict:
         return {"publicar": False, "medir": False, "tipos": tipos}
     import metrics_collector
     import playlists_youtube
-    return {"publicar": vault.existe(linha.credentials_ref, vault.CAMPOS),
-            "medir": metrics_collector.credencial_de_leitura(linha.handle) is not None,
+    tem = vault.existe(linha.credentials_ref, vault.CAMPOS)
+    venceu = tem and publishers.vencida(linha.credentials_ref)
+    medir = metrics_collector.situacao_de_leitura(linha.handle)
+    return {"publicar": tem and not venceu, "publicar_vencido": venceu,
+            "medir": medir == "conectado", "medir_vencido": medir == "vencido",
             # A playlist de cada serie (7.6): a terceira conexao, opcional.
             "organizar": playlists_youtube.credencial(linha.handle) is not None,
             "tipos": tipos}
@@ -261,6 +270,32 @@ def _recusa_de_repetido(outra: str) -> FilaError:
         f"este corte ja foi para {outra}: o mesmo corte nao vai duas vezes na "
         "mesma plataforma, nem em outro canal")
 
+
+async def _enviar(driver, clip, meta, opts, conta, account_row) -> tuple:
+    """`driver.publish` no executor. Devolve `(resultado, driver, vencida)`.
+
+    **A conexao que vence no meio nao perde o post** (7.11). O driver que
+    descobre que a plataforma recusou a credencial a marca antes de levantar
+    `ConexaoVencida`; com a marca, a cascata ja nao o escolhe, e o post vai
+    para o proximo -- no fim, a fila manual, onde espera a pessoa. So quando
+    nada chegou a plataforma: com o envio comecado, cair na fila manual
+    poderia fazer o mesmo corte sair duas vezes, e a recusa sobe como erro.
+    `vencida` e a mensagem da recusa, para quem chamou avisar.
+    """
+    loop = asyncio.get_event_loop()
+    try:
+        return (await loop.run_in_executor(None, driver.publish, clip, meta, opts, conta),
+                driver, None)
+    except publishers.ConexaoVencida as e:
+        if not e.nada_enviado:
+            raise
+        outro = publishers.resolve(account_row.platform, conta)
+        if outro.id == driver.id:
+            raise
+        resultado = await loop.run_in_executor(None, outro.publish, clip, meta, opts, conta)
+        return resultado, outro, str(e)
+
+
 async def publicar(clip_row, account_row, caminho_do_arquivo: str,
                    meta: publishers.PostMeta,
                    opts: Optional[publishers.PublishOptions] = None) -> dict:
@@ -310,19 +345,18 @@ async def publicar(clip_row, account_row, caminho_do_arquivo: str,
         # dentro da thread criaria um segundo loop e a conexao pertenceria ao
         # errado.
         EM_VOO.add(pub_id)
-        resultado = await asyncio.get_event_loop().run_in_executor(
-            None, driver.publish, clip, meta, opts, conta)
+        resultado, driver, vencida = await _enviar(driver, clip, meta, opts, conta, account_row)
     except publishers.PublisherError as e:
         await _fechar(pub_id, status="failed")
-        raise FilaError(str(e))
+        raise FilaError(str(e)) from e
     except Exception as e:
         await _fechar(pub_id, status="failed")
-        raise FilaError(f"{type(e).__name__}: {e}")
+        raise FilaError(f"{type(e).__name__}: {e}") from e
     finally:
         EM_VOO.discard(pub_id)
 
     await _fechar(pub_id, status=resultado.status,
-                  remote_id=resultado.remote_id, url=resultado.url)
+                  remote_id=resultado.remote_id, url=resultado.url, driver=driver.id)
     return {
         "id": pub_id,
         "driver": driver.id,
@@ -332,6 +366,7 @@ async def publicar(clip_row, account_row, caminho_do_arquivo: str,
         "url": resultado.url,
         "detail": resultado.detail,
         "artifacts": list(resultado.artifacts),
+        "conexao_vencida": vencida,
     }
 
 
@@ -500,20 +535,20 @@ async def publicar_reservada(pub_id: str, clip_row, account_row,
         title=meta.title, clip_id=clip_row.id)
     EM_VOO.add(pub_id)
     try:
-        resultado = await asyncio.get_event_loop().run_in_executor(
-            None, driver.publish, clip, meta, opts, conta)
+        resultado, driver, vencida = await _enviar(driver, clip, meta, opts, conta, account_row)
     except publishers.PublisherError as e:
         await _fechar(pub_id, status="failed")
-        raise FilaError(str(e))
+        raise FilaError(str(e)) from e
     except Exception as e:
         await _fechar(pub_id, status="failed")
-        raise FilaError(f"{type(e).__name__}: {e}")
+        raise FilaError(f"{type(e).__name__}: {e}") from e
     finally:
         EM_VOO.discard(pub_id)
     await _fechar(pub_id, status=resultado.status,
                   remote_id=resultado.remote_id, url=resultado.url, driver=driver.id)
     return {"id": pub_id, "driver": driver.id, "status": resultado.status,
-            "ok": resultado.ok, "url": resultado.url, "detail": resultado.detail}
+            "ok": resultado.ok, "url": resultado.url, "detail": resultado.detail,
+            "conexao_vencida": vencida}
 
 
 async def _registrar_post(t, pub_id: str, url: Optional[str] = None) -> None:
@@ -818,7 +853,9 @@ async def publicadas_com_remote_id() -> list:
         return [{"id": p.id, "tenant_id": p.tenant_id, "driver": p.driver,
                  "remote_id": p.remote_id, "account_id": p.account_id,
                  "platform": plataforma, "handle": handle,
-                 "duracao_s": duracao_do_corte(rubrica)}
+                 "duracao_s": duracao_do_corte(rubrica),
+                 # O titulo, para o aviso de um video recusado (7.11).
+                 "titulo": (rubrica or {}).get("video_title_for_youtube_short")}
                 for p, plataforma, handle, rubrica in achadas.all()]
 
 
@@ -933,6 +970,158 @@ async def galhos_publicados() -> list:
             "leituras": linhas,
         })
     return saida
+
+
+# --------------------------------------------------------------------------- #
+# O que a plataforma marcou num post (7.11)
+# --------------------------------------------------------------------------- #
+
+async def marcar_situacao(pub_id: str, situacao: Optional[dict],
+                          agora: Optional[datetime] = None) -> Optional[str]:
+    """Grava o que a plataforma disse de um post ja publicado
+    (`publication_flags`). Devolve o que mudou:
+
+    - `"nova"`: a marca e nova, ou trocou de motivo -- e o que vira aviso;
+    - `"mesma"`: a mesma marca de antes (so `seen_at` anda);
+    - `"limpa"`: o video voltou a ficar de pe (a reivindicacao foi retirada);
+    - None: nada a gravar.
+    """
+    agora = _utc(agora or datetime.now(timezone.utc))
+    F = db_models.PublicationFlag
+    async with db.tenant() as t:
+        existentes = await t.all(F, F.publication_id == pub_id)
+        linha = existentes[0] if existentes else None
+        if not situacao or situacao.get("kind") not in db_models.FLAG_KINDS:
+            if linha is not None and linha.cleared_at is None:
+                linha.cleared_at = agora
+                await t.commit()
+                return "limpa"
+            return None
+        kind, reason = situacao["kind"], (situacao.get("reason") or None)
+        if linha is None:
+            t.add(F(publication_id=pub_id, kind=kind, reason=reason,
+                    first_seen_at=agora, seen_at=agora))
+            await t.commit()
+            return "nova"
+        mudou = (linha.kind, linha.reason) != (kind, reason) or linha.cleared_at is not None
+        linha.kind, linha.reason, linha.seen_at = kind, reason, agora
+        if mudou:
+            linha.first_seen_at, linha.cleared_at = agora, None
+        await t.commit()
+        return "nova" if mudou else "mesma"
+
+
+async def marcas_ativas() -> list:
+    """As marcas de pe (sem `cleared_at`) deste tenant, com o post e a conta."""
+    F, P = db_models.PublicationFlag, db_models.Publication
+    async with db.tenant() as t:
+        marcas = await t.all(F, F.cleared_at.is_(None))
+        if not marcas:
+            return []
+        publicacoes = {p.id: p for p in await t.all(
+            P, P.id.in_([m.publication_id for m in marcas]))}
+        cortes = {c.id: c for c in await t.all(db_models.Clip)}
+        posts = {p.publication_id: p for p in await t.all(db_models.PublicationPost)}
+    saida = []
+    for m in marcas:
+        pub = publicacoes.get(m.publication_id)
+        if pub is None:
+            continue
+        corte = cortes.get(pub.clip_id)
+        post = posts.get(pub.id)
+        saida.append({
+            "publication_id": pub.id, "account_id": pub.account_id,
+            "kind": m.kind, "reason": m.reason,
+            "titulo": ((corte.rubric_json or {}).get("video_title_for_youtube_short")
+                       if corte else None),
+            "url": post.url if post else None,
+            "desde": _utc(m.first_seen_at).isoformat() if m.first_seen_at else None,
+        })
+    saida.sort(key=lambda x: x["desde"] or "", reverse=True)
+    return saida
+
+
+async def resumo_por_conta(agora: Optional[datetime] = None, dias: int = 7) -> dict:
+    """`{account_id: {...}}`: o ultimo post de cada conta e o que falhou nos
+    ultimos `dias` (7.11, a saude das contas). Uma consulta por tabela."""
+    agora = _utc(agora or datetime.now(timezone.utc))
+    desde = agora - timedelta(days=dias)
+    P, Post = db_models.Publication, db_models.PublicationPost
+    async with db.tenant() as t:
+        publicacoes = await t.all(P)
+        posts = {p.publication_id: p for p in await t.all(Post)}
+    saida: dict = {}
+    for pub in publicacoes:
+        conta = saida.setdefault(pub.account_id, {
+            "ultimo_post": None, "url_do_ultimo": None, "falhas": 0,
+            "na_fila": 0, "agendadas": 0})
+        post = posts.get(pub.id)
+        if post is not None and post.posted_at:
+            quando = _utc(post.posted_at)
+            if conta["ultimo_post"] is None or quando.isoformat() > conta["ultimo_post"]:
+                conta["ultimo_post"], conta["url_do_ultimo"] = quando.isoformat(), post.url
+        if pub.status == "failed":
+            # A publicacao nao guarda quando falhou: vale a hora marcada, ou a
+            # de criacao -- o que se sabe.
+            quando = _utc(pub.scheduled_at or pub.created_at)
+            if quando and quando >= desde:
+                conta["falhas"] += 1
+        elif pub.status == "scheduled":
+            if pub.scheduled_at is None:
+                conta["na_fila"] += 1
+            else:
+                conta["agendadas"] += 1
+    return saida
+
+
+async def proximas_agendadas(agora: Optional[datetime] = None) -> dict:
+    """`{tenant_id: alvo}`: o proximo post AGENDADO de cada tenant, o mais cedo
+    que ainda nao venceu -- o que o vigia dos avisos vigia (7.11).
+
+    Sessao crua, como `devidas()`: o laco do agendador atravessa os tenants.
+    """
+    from sqlalchemy import select as _select
+    agora = _utc(agora or datetime.now(timezone.utc))
+    P, A, C = db_models.Publication, db_models.Account, db_models.Clip
+    async with db.session() as s:
+        linhas = (await s.execute(
+            _select(P.id, P.tenant_id, P.scheduled_at, A.platform, A.handle, C.rubric_json)
+            .join(A, (A.id == P.account_id) & (A.tenant_id == P.tenant_id))
+            .join(C, (C.id == P.clip_id) & (C.tenant_id == P.tenant_id))
+            .where(P.status == "scheduled")
+            .where(P.scheduled_at.is_not(None))
+            .where(P.scheduled_at > agora)
+            .order_by(P.scheduled_at))).all()
+    saida: dict = {}
+    for pub_id, tenant, quando, plataforma, handle, rubrica in linhas:
+        if tenant in saida:
+            continue
+        saida[tenant] = {"quando": _utc(quando), "pub_id": pub_id, "plataforma": plataforma,
+                         "handle": handle,
+                         "titulo": (rubrica or {}).get("video_title_for_youtube_short")}
+    return saida
+
+
+async def descrever(pub_ids: Iterable[str]) -> dict:
+    """`{pub_id: {tenant_id, account_id, plataforma, handle, titulo}}`: o que
+    um aviso precisa dizer de publicacoes que so se conhece pelo id (as presas
+    que `destravar_presas` soltou, por exemplo). Sessao crua: atravessa os
+    tenants, como quem chama."""
+    from sqlalchemy import select as _select
+    ids = [i for i in pub_ids if i]
+    if not ids:
+        return {}
+    P, A, C = db_models.Publication, db_models.Account, db_models.Clip
+    async with db.session() as s:
+        linhas = (await s.execute(
+            _select(P.id, P.tenant_id, P.account_id, A.platform, A.handle, C.rubric_json)
+            .join(A, (A.id == P.account_id) & (A.tenant_id == P.tenant_id))
+            .join(C, (C.id == P.clip_id) & (C.tenant_id == P.tenant_id))
+            .where(P.id.in_(ids)))).all()
+    return {pub_id: {"tenant_id": tenant, "account_id": conta, "plataforma": plataforma,
+                     "handle": handle,
+                     "titulo": (rubrica or {}).get("video_title_for_youtube_short")}
+            for pub_id, tenant, conta, plataforma, handle, rubrica in linhas}
 
 
 async def cruzamento() -> list:

@@ -38,7 +38,7 @@ Comece pelo plano de ação.
 | [`docs/PLANO-DE-ACAO.md`](docs/PLANO-DE-ACAO.md) | ordem de execução, fases e critérios de pronto |
 | [`docs/PLANO-TECNICO.md`](docs/PLANO-TECNICO.md) | documento de origem v2 — arquitetura, o *que* e o *porquê* |
 | [`docs/AUDITORIA-VERIFICACAO.md`](docs/AUDITORIA-VERIFICACAO.md) | verificação das premissas do plano, com fontes |
-| [`docs/DECISOES.md`](docs/DECISOES.md) | ADR-001 a 008 — decisões travadas |
+| [`docs/DECISOES.md`](docs/DECISOES.md) | ADR-001 a 017 — decisões travadas |
 
 ## Stack
 

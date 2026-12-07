@@ -1869,6 +1869,66 @@ desta etapa.
 
 ---
 
+## Passo 20 — Avisos no celular, saúde das contas e uso
+
+Esta atualização não pede reconstruir nada: o `atalhos\atualizar.bat` (ou o
+botão **atualizar agora** do site) basta. No ajudante, ela chega sozinha.
+
+**Os avisos no celular** — em **Configurações → avisos no celular**:
+
+1. **criar meu tópico**: o programa sorteia um nome, como
+   `virtu-gato-ponte-azul-mel-42`. **Esse nome é a senha dos avisos**: quem o
+   souber lê o que chega. Não o mande para ninguém.
+2. Instale o app **ntfy** no celular (os botões da tela levam à loja), toque em
+   **+** e assine **exatamente** esse nome. O servidor fica o padrão.
+3. **mandar um teste**: em alguns segundos chega "Os avisos do Virtu Clips
+   chegam aqui".
+
+Em **o que avisar**, desmarque o que não quiser receber — "postou", por exemplo,
+se o canal posta muito. O aviso continua aparecendo no **Início**, em
+**avisos**, com o celular configurado ou não.
+
+O aviso mais importante é o **programa desligado**: se o PC estiver desligado
+(ou o programa fechado) na hora de um post, chega no celular "O post das 19:00
+não saiu", meia hora depois da hora dele. Esse aviso sai do servidor do ntfy, e
+não do seu computador — é por isso que ele chega com o PC desligado. Quando o
+programa volta, chega "O Virtu Clips voltou", e o post atrasado sai pela trava de
+sempre.
+
+**A saúde das contas**: no **Início** aparecem as contas que pedem alguém, com o
+que fazer (conectar de novo, um vídeo que o YouTube recusou, posts falhando, o
+alcance que caiu). Em **Configurações → contas**, cada conta ganha o selo dela e
+o ritmo (o último post, os agendados).
+
+**Uso e limites**, nas Configurações: quanto cada IA gratuita já usou hoje e a
+hora em que zera, a cota do YouTube, a criação por IA, os avisos do dia e o
+disco.
+
+### Roteiro de teste (7.11)
+
+1. **O teste chega.** Os três passos acima. Se não chegar em um minuto, a frase
+   embaixo do botão diz o que o servidor respondeu; confira o nome no app letra
+   por letra.
+2. **Um aviso de verdade.** Processe um vídeo curto pelo **Criar**: quando ele
+   terminar, chega "Um vídeo ficou pronto", e o mesmo aviso aparece no Início.
+3. **O programa desligado** — é o "pronto quando" da etapa, e o único que não dá
+   para provar daqui. Precisa de um post agendado: a **Agenda** mostra a hora de
+   cada um. Se não houver nenhum, no canal, **Ajustes → agenda do canal**, ponha
+   uma janela na próxima hora cheia e agende um corte de um projeto dele (a hora
+   marcada varia até 25 minutos para cada lado). **Antes da hora do post**, feche
+   o programa: `atalhos\parar.bat` no Docker, ou **Sair** no ícone perto do
+   relógio, no ajudante. Meia hora depois da hora do post, o aviso tem de chegar
+   no celular. Depois, abra o programa de novo (`atalhos\subir.bat`, ou o
+   atalho do Virtu Clips): chega "O Virtu Clips voltou".
+4. **Uso e limites.** Depois do vídeo do item 2, a IA que respondeu (a linha
+   `💰 Total cost (...)` do log diz qual) aparece com os tokens de hoje.
+
+**O que me mandar de volta**: um print do aviso de teste e do aviso do programa
+desligado no celular, com a hora em que este chegou e a hora do post; se o teste
+não chegou, a frase da tela; e um print de **uso e limites** depois do vídeo.
+
+---
+
 ## Armadilhas, todas vindas do código (ou do Windows)
 
 | Sintoma | Causa | Solução |
@@ -1906,6 +1966,7 @@ desta etapa.
 | O celular aparece como "esperando autorizar" | o aviso de depuração USB não foi aceito no celular | destravar o celular, aceitar o aviso e marcar "sempre permitir" |
 | O ensaio diz que o ADBKeyBoard não está instalado | sem ele o motor não digita a legenda com acento e emoji | instalar o ADBKeyBoard no celular (Passo 18); a entrega funciona sem ele |
 | O carregamento não mostra o tempo estimado | este computador tem menos de 3 vídeos medidos do mesmo tipo (a série conta à parte) | processar mais vídeos; a tela diz quantos já foram (Passo 19) |
+| O aviso de teste não chega no celular | o app assinou outro nome (uma letra trocada), ou o Android pôs o ntfy na economia de bateria | confira o nome letra por letra; nas configurações do Android, tire o ntfy da economia de bateria (Passo 20) |
 | `reconstruir.bat` para em `No matching distribution found for mediapipe==0.10.14` | a pasta do projeto é de antes de 6-dez-2026, e o Google apagou essa versão do PyPI | `atualizar.bat` primeiro (ele traz a 0.10.21), depois o `reconstruir.bat` |
 
 ---

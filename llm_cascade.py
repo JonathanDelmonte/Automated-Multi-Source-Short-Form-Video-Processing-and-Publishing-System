@@ -764,5 +764,6 @@ def describe(duration_seconds: Optional[float] = None) -> dict:
                     "max_context": p.max_context, "ready": ok, "note": why,
                     "calls_today": u.get("calls", 0), "tokens_today": u.get("tokens", 0),
                     "tokens_per_day": p.tokens_per_day,
+                    "calls_per_day": p.calls_per_day,
                     "trains_on_data": p.trains_on_data})
     return {"batch_size": batch_size_for(duration_seconds), "providers": out}

@@ -8687,7 +8687,7 @@ async def _resumo_da_copia(corpo: dict) -> dict:
         copias.conferir, caminho, versao_atual=_MOTOR.get("versao"),
         banco_em=copias.pasta_das_copias(db.data_dir())))
     return {"copia": resumo, "agora": await asyncio.to_thread(_contar_o_de_agora),
-            "de_outra": resumo.get("instalacao") not in copias.daqui(db.data_dir()),
+            "de_outra": copias.e_de_outra(db.data_dir(), resumo.get("instalacao")),
             "impedimento": _por_que_nao_volta()}
 
 

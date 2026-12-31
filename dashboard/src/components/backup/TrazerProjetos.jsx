@@ -54,6 +54,7 @@ export default function TrazerProjetos({ instalacao, trazendo, aoComecar, semNad
       {faltam.projetos.length > 0 && !rodando && (
         <>
           <p className="text-sm text-ink2">{faltam.texto}</p>
+          {faltam.aviso && <p className="text-xs text-muted" data-pela-metade>{faltam.aviso}</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={trazer}
                     disabled={ocupado || escolhidos.length === 0} data-trazer>
@@ -79,6 +80,7 @@ export default function TrazerProjetos({ instalacao, trazendo, aoComecar, semNad
                        checked={!fora.has(p.id)} onChange={() => alternar(p.id)} />
                 <span className="text-ink2 truncate min-w-0 flex-1">{p.titulo || p.id.slice(0, 8)}</span>
                 {p.bytes > 0 && <span className="text-muted text-xs shrink-0">{bytes(p.bytes)}</span>}
+                {p.incompleto && <span className="text-muted text-xs shrink-0">incompleto</span>}
               </label>
             </li>
           ))}

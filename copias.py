@@ -757,11 +757,45 @@ def daqui(data_dir: str) -> set:
     return {n for n in nomes if instalacao_valida(n)}
 
 
-def _virar(data_dir: str, nome: str) -> None:
+#: O que falta saber de uma instalacao cuja copia voltou aqui, ate a pessoa terminar
+#: a conferencia: o que o OUTRO computador postou depois dela, ou o que este postou
+#: (o banco dele nao abriu).
+DUVIDAS = ("outra", "banco")
+
+
+def em_duvida(data_dir: str) -> dict:
+    """`{instalacao: "outra" | "banco"}`. Voltar para uma copia, olhar e trocar por
+    outra antes de terminar nao responde nada: sem isto, a segunda volta ja acharia
+    que a instalacao e daqui, e a tela diria que o programa sabe o que nao sabe."""
+    guardadas = ler_config(data_dir).get("em_duvida")
+    if not isinstance(guardadas, dict):
+        return {}
+    return {n: d for n, d in guardadas.items() if instalacao_valida(n) and d in DUVIDAS}
+
+
+def e_de_outra(data_dir: str, nome) -> bool:
+    """Se a copia traz a agenda de outro computador, e ninguem conferiu ainda."""
+    return nome not in daqui(data_dir) or em_duvida(data_dir).get(nome) == "outra"
+
+
+def _virar(data_dir: str, nome: str, duvida: Optional[str] = None) -> None:
     with _trava:
         cfg = ler_config(data_dir)
         cfg.update(ja_foi=sorted(daqui(data_dir) - {nome}), instalacao=nome)
+        if duvida:
+            cfg["em_duvida"] = {**em_duvida(data_dir), nome: duvida}
         gravar_config(data_dir, cfg)
+
+
+def _sem_duvida(data_dir: str, nome) -> None:
+    """A pessoa conferiu: dali em diante o banco daqui sabe."""
+    with _trava:
+        restam = {n: d for n, d in em_duvida(data_dir).items() if n != nome}
+        cfg = ler_config(data_dir)
+        if "em_duvida" not in cfg:
+            return
+        cfg.pop("em_duvida")
+        gravar_config(data_dir, {**cfg, "em_duvida": restam} if restam else cfg)
 
 
 def ler_config(data_dir: str) -> dict:
@@ -978,8 +1012,8 @@ def preparar(data_dir: str, banco: Optional[str], copia: str, *,
                     shutil.copyfileobj(de, para, 1024 * 1024)
         if acertar is not None:
             acertar(os.path.join(area, BANCO_NO_ZIP))
-        pedido = {"copia": resumo, "preparado_em": _iso(agora), "antes": antes,
-                  "tentativas": 0}
+        pedido = {"id": uuid.uuid4().hex, "copia": resumo, "preparado_em": _iso(agora),
+                  "antes": antes, "tentativas": 0}
         _gravar_json(os.path.join(area, PEDIDO), pedido)
         return pedido
     except CopiaInvalida:
@@ -1001,6 +1035,8 @@ def preparar(data_dir: str, banco: Optional[str], copia: str, *,
 TENTATIVAS_DE_APLICAR = 3
 #: O banco de agora, na area, enquanto a troca acontece.
 BANCO_DE_ANTES = "banco-de-antes.db"
+#: O da copia ja com os fatos, pronto para entrar. A troca e ele mudando de lugar.
+RASCUNHO = "banco-que-volta.db"
 
 
 def _trocar_o_banco(novo: str, banco: str, esperas: Iterable[float]) -> None:
@@ -1116,8 +1152,11 @@ def aplicar_pendente(data_dir: str, banco: Optional[str], *,
     copia = pedido.get("copia") or {}
     quando = copia.get("hora_local") or copia.get("feita_em") or "?"
     # O banco da copia sai da area depois da troca (e o `preparar` nao aceita copia
-    # sem ele): area sem banco e uma volta que ja aconteceu e parou nos arquivos.
-    ja_trocou = not os.path.exists(os.path.join(area, BANCO_NO_ZIP))
+    # sem ele): area sem banco e uma volta que ja aconteceu e parou nos arquivos. Se ele
+    # ficou (preso por um antivirus), quem diz e o rascunho, que sai no instante dela.
+    ja_trocou = not os.path.exists(os.path.join(area, BANCO_NO_ZIP)) or (
+        not os.path.exists(os.path.join(area, RASCUNHO))
+        and _conferencia_desta_volta(data_dir, pedido) is not None)
     problema: Optional[Exception] = None
     try:
         tentativas = int(pedido.get("tentativas") or 0) + 1
@@ -1135,7 +1174,7 @@ def aplicar_pendente(data_dir: str, banco: Optional[str], *,
         try:
             arquivos_ = _voltar_arquivos(area, data_dir, log, dispensar)
             if instalacao_valida(copia.get("instalacao")):
-                _virar(data_dir, copia["instalacao"])
+                _virar(data_dir, copia["instalacao"], _o_que_falta_saber(data_dir))
         except Exception as e:  # noqa: BLE001
             problema = e
     if problema is not None:
@@ -1149,6 +1188,22 @@ def aplicar_pendente(data_dir: str, banco: Optional[str], *,
         f"{arquivos_['vieram']} arquivo(s) que faltavam vieram junto. Nada e postado "
         "ate a conferencia no painel.")
     return {"ok": True, "copia": copia, **arquivos_}
+
+
+def _conferencia_desta_volta(data_dir: str, pedido: dict) -> Optional[dict]:
+    """A que esta volta ja escreveu (antes da troca), se escreveu."""
+    c = conferencia(data_dir)
+    return c if c and pedido.get("id") and c.get("pedido") == pedido["id"] else None
+
+
+def _o_que_falta_saber(data_dir: str) -> Optional[str]:
+    """A duvida desta volta, pela conferencia que ela abriu."""
+    c = conferencia(data_dir)
+    if c is None:
+        return None
+    if c.get("de_outra"):
+        return "outra"
+    return None if c.get("leu_o_de_agora") else "banco"
 
 
 def _apagar_a_area(data_dir: str, banco: Optional[str]) -> None:
@@ -1170,41 +1225,57 @@ def _apagar_a_area(data_dir: str, banco: Optional[str]) -> None:
 
 def _voltar_o_banco(data_dir: str, banco: Optional[str], pedido: dict, agora: datetime,
                     esperas: Iterable[float]) -> None:
-    """Os fatos, a conferencia e a troca. Levanta se o banco nao trocou, e ai a
-    conferencia volta a ser a que havia (ou nenhuma)."""
+    """Os fatos, a conferencia e a troca. Levanta se o banco nao trocou."""
     if not banco:
         raise OSError("esta instalacao usa um banco externo")
     area = _area(data_dir)
     _repor_o_banco(os.path.join(area, BANCO_DE_ANTES), banco)
     guardado = os.path.join(area, BANCO_NO_ZIP)
-    caminho = os.path.join(pasta_das_copias(data_dir), CONFERENCIA)
-    anterior = _ler_json(caminho)
-    if anterior.get("pedido") == pedido.get("preparado_em"):
-        anterior = {}           # e desta mesma volta: a luz caiu antes da troca
+    # A conferencia que alguem deixou aberta. Se a luz caiu numa tentativa desta mesma
+    # volta, ela esta dentro da que a tentativa escreveu.
+    desta = _conferencia_desta_volta(data_dir, pedido)
+    aberta = (desta.get("de_antes") if desta else conferencia(data_dir)) or {}
     # Num rascunho: a tentativa seguinte recomeca da copia como ela e.
-    rascunho = os.path.join(area, "banco-que-volta.db")
+    rascunho = os.path.join(area, RASCUNHO)
     copia = pedido.get("copia") or {}
-    try:
-        shutil.copyfile(guardado, rascunho)
-        _gravar_json(caminho, {
-            "desde": _iso(agora), "pedido": pedido.get("preparado_em"),
+    shutil.copyfile(guardado, rascunho)
+    # O que ninguem respondeu nela continua sendo pergunta -- menos para quem esta
+    # desfazendo aquela volta: a agenda das perguntas e a que a pessoa nao quis.
+    feito = conciliar(rascunho, banco, agora,
+                      duvidas=[p["id"] for p in aberta.get("pendentes") or []],
+                      perguntar=not copia.get("nome") or copia["nome"] != aberta.get("antes"))
+    if em_duvida(data_dir).get(copia.get("instalacao")) == "banco":
+        feito["leu_o_de_agora"] = False
+    nova = {"desde": _iso(agora), "pedido": pedido.get("id"),
             "copia": copia, "antes": pedido.get("antes"),
             # A de outro computador: o banco daqui nao sabe o que ELE postou depois.
-            "de_outra": copia.get("instalacao") not in daqui(data_dir),
-            **conciliar(rascunho, banco, agora), "registrar": True})
-        _trocar_o_banco(rascunho, banco, esperas)
-    except Exception:
-        with contextlib.suppress(OSError):
-            if anterior:
-                _gravar_json(caminho, anterior)
-            else:
-                _apagar(caminho)
-        raise
+            "de_outra": e_de_outra(data_dir, copia.get("instalacao")),
+            **feito, "registrar": True}
+    if aberta:
+        nova["de_antes"] = {c: v for c, v in aberta.items() if c != "de_antes"}
+    _gravar_json(os.path.join(pasta_das_copias(data_dir), CONFERENCIA), nova)
+    _trocar_o_banco(rascunho, banco, esperas)
     _apagar(guardado)
+
+
+def _devolver_a_conferencia(data_dir: str, pedido: dict) -> None:
+    """A volta nao entrou, e o banco continua o de antes: a conferencia tambem. Sem a
+    que estava aberta, o agendador postaria o que ela ainda pergunta; e a de uma volta
+    que nunca entrou o pararia para sempre."""
+    desta = _conferencia_desta_volta(data_dir, pedido)
+    if desta is None:
+        return
+    caminho = os.path.join(pasta_das_copias(data_dir), CONFERENCIA)
+    if desta.get("de_antes"):
+        with contextlib.suppress(OSError):      # na pior, fica a desta: tambem segura
+            _gravar_json(caminho, desta["de_antes"])
+    else:
+        _apagar(caminho)
 
 
 def _volta_que_nao_entrou(data_dir: str, banco: Optional[str], pedido: dict, quando: str,
                           agora: datetime, erro: Exception, log: Callable) -> dict:
+    _devolver_a_conferencia(data_dir, pedido)
     _apagar_a_area(data_dir, banco)
     with contextlib.suppress(Exception):
         mudar_estado(data_dir, restauracao={
@@ -1265,4 +1336,8 @@ def terminar_conferencia(data_dir: str) -> bool:
         if dados["pendentes"]:
             return False
         _apagar(os.path.join(pasta_das_copias(data_dir), CONFERENCIA))
-        return not em_conferencia(data_dir)
+        if em_conferencia(data_dir):
+            return False
+        with contextlib.suppress(OSError):      # na pior, a proxima volta pergunta mais
+            _sem_duvida(data_dir, (dados.get("copia") or {}).get("instalacao"))
+        return True

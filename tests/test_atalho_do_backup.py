@@ -38,7 +38,8 @@ so_no_windows = pytest.mark.skipif(os.name != "nt", reason="os .bat precisam do 
 
 
 def _texto(nome):
-    with open(os.path.join(ATALHOS, nome), encoding="utf-8", newline="") as f:
+    # Sem `newline=""`: no Windows o git entrega estes arquivos com CRLF.
+    with open(os.path.join(ATALHOS, nome), encoding="utf-8") as f:
         return f.read()
 
 

@@ -1269,7 +1269,10 @@ porque o dia de usá-lo é o dia ruim.
 6. **Depois de toda volta, nada é postado até a pessoa conferir** uma lista curta:
    os posts daquela agenda cuja hora já passou. Mesmo sem nenhum: se o computador
    antigo ainda estiver ligado, os dois postariam a mesma agenda. O programa não
-   sabe o que outro computador postou depois da cópia, e diz isso.
+   sabe o que outro computador postou depois da cópia, e diz isso. **A pergunta só
+   acaba com a resposta**: trocar por outra cópia no meio da lista leva junto o que
+   ficou sem responder (desfazer, não: a agenda das perguntas era a que não se quis,
+   e o que ela deixou em dúvida a automação não agenda sozinha).
 7. **A troca do banco é no boot**, antes de qualquer coisa ler os dados, e repete
    do ponto certo se a luz cair no meio. O que havia vira uma cópia antes: dá para
    desfazer pela mesma lista.

@@ -1283,7 +1283,22 @@ motor mesmo escondida, e isso segurava a atualização sozinha do ajudante; com 
 de rede desligada, uma pergunta ao disco parava o motor inteiro por até meio minuto; e
 uma cópia que a nuvem ainda não tinha baixado, num computador novo, aparecia como "não
 é uma cópia do programa" — agora a tela diz que não conseguiu ler e como fazê-la
-baixar. **O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
+baixar. Uma segunda releitura achou seis, e três deles podiam postar repetido:
+
+- quem voltava para uma cópia, olhava a lista e trocava por outra **antes de terminar
+  a conferência** perdia as perguntas, e a automação podia agendar de novo cortes que
+  já tinham saído. Agora as perguntas vão junto, até serem respondidas; só quem
+  *desfaz* a volta não as leva, porque aquela era a agenda que não se quis;
+- a conferência aberta podia sumir, e com ela a trava dos posts: a luz caindo no meio
+  de uma segunda volta, e a nova tentativa falhando. Agora a volta que não entra
+  devolve a conferência que havia;
+- um corte que tinha mudado de conta depois da cópia sairia nas duas;
+- um corte que já tinha saído voltava a pedir aprovação;
+- um projeto com a data no futuro (relógio errado) nunca ia para a outra pasta;
+- um projeto que parou de ir no meio sumia da lista de trazer. Agora volta com o que
+  chegou, e a tela diz que está incompleto.
+
+**O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
 Drive) chegando ao Docker — não achei documentação que garanta, e há relatos de
 montagem que falha calada; é por isso que o atalho confere de dentro — e uma volta
 de verdade. O roteiro está no `COMO-EXECUTAR.md`, Passo 21.

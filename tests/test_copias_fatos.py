@@ -201,6 +201,86 @@ def test_a_ideia_que_virou_video_depois_da_copia_nao_vira_outro(mundo):
     assert estado["hoje"] == {"dia": "2026-12-31", "criados": 1}      # o limite do dia tambem
 
 
+def _cortado_hoje(mundo):
+    """Um video cortado depois da copia, com os tres cortes aprovados: o p0 tinha a hora
+    ja passada quando a pessoa voltou para a copia de hoje, e ninguem respondeu por ele."""
+    mundo.projeto("novo", chave="youtube:abc", cortes=3)
+    mundo.por("channel_jobs", channel_id="canal", job_id="novo")
+    mundo.rodar("UPDATE candidates SET status='processado', job_id='novo', decided_at=?",
+                fatos.hora_do_sqlite(HOJE))
+    for i in range(3):
+        mundo.por("clip_approvals", id=f"a{i}", clip_id=f"novo-c{i}", channel_id="canal",
+                  status="aprovado", decided_at=HOJE)
+    mundo.post("p0", "novo-c0", "yt", quando=HOJE)
+    mundo.post("p1", "novo-c1", "yt", quando=AGORA + timedelta(hours=2))
+
+
+def test_o_que_ninguem_respondeu_nao_vira_outro_post(mundo):
+    """No computador novo, a pessoa volta para a copia de hoje, nao responde a lista e
+    troca pela de ontem, que nao conhece o video. O banco de agora tambem nao sabe se o
+    corte da manha saiu: sem a duvida, a automacao o agendaria outra vez."""
+    _candidata(mundo)
+    ontem = mundo.fotografa()
+    _cortado_hoje(mundo)
+    feito = fatos.conciliar(ontem.caminho, mundo.caminho, AGORA, duvidas=["p0", "sumiu"])
+    ontem.inteiro()
+    assert feito["pendentes"] == [{"id": "p0", "tenant_id": T}] and feito["levadas"] == 0
+    # A linha dele existe: agendar o corte de novo e recusado. O p1 nao saiu, e e a
+    # automacao que o agenda outra vez.
+    assert ontem.posts() == {("novo-c0", "yt"): ("p0", "scheduled", None)}
+    assert ontem.rodar("SELECT status FROM candidates") == [("processando",)]
+    # O que esta na conferencia nao volta tambem para a caixa de aprovacao.
+    assert dict(ontem.rodar("SELECT id, status FROM clip_approvals")) == {
+        "a0": "aprovado", "a1": "esperando", "a2": "esperando"}
+
+
+def test_ao_desfazer_a_duvida_fica_para_a_pessoa(mundo):
+    """Desfazer uma volta nao traz a lista dela: a agenda era a que nao se quis. Mas o
+    corte pode ter saido, e a automacao nao decide no escuro, nem a caixa o oferece."""
+    _candidata(mundo)
+    daqui = mundo.fotografa()
+    _cortado_hoje(mundo)
+    feito = fatos.conciliar(daqui.caminho, mundo.caminho, AGORA, duvidas=["p0"],
+                            perguntar=False)
+    daqui.inteiro()
+    assert feito["pendentes"] == [] and daqui.posts() == {}
+    assert daqui.rodar("SELECT status, reason FROM candidates") == [
+        ("processado", fatos.CONFIRA)]
+    assert dict(daqui.rodar("SELECT id, status FROM clip_approvals")) == {
+        "a0": "aprovado", "a1": "esperando", "a2": "esperando"}
+
+
+def test_a_copia_de_outra_pessoa_nao_deixa_perguntas(mundo):
+    """Aberta sem querer, e trocada por uma daqui. As contas dela que ja postaram ficam,
+    com o historico; as perguntas sobre a agenda dela, nao."""
+    copia = mundo.fotografa()
+    mundo.conta("de-fora", "Vizinho").projeto("alheio")
+    mundo.post("v0", "alheio-c0", "de-fora", "published", quando=ONTEM, remoto="x", saiu=ONTEM)
+    mundo.post("v1", "alheio-c1", "de-fora", quando=HOJE)
+    mundo.post("v2", "velho-c0", "yt", quando=HOJE)
+    feito = fatos.conciliar(copia.caminho, mundo.caminho, AGORA, duvidas=["v1", "v2"])
+    copia.inteiro()
+    assert [p["id"] for p in feito["pendentes"]] == ["v2"]
+    assert copia.posts() == {("alheio-c0", "de-fora"): ("v0", "published", "x"),
+                             ("velho-c0", "yt"): ("v2", "scheduled", None)}
+
+
+def test_a_duvida_ja_respondida_noutra_tela_nao_e_mais_duvida(mundo):
+    """Tirou o post da fila, e a conferencia ainda nao tinha notado."""
+    copia = mundo.fotografa()
+    mundo.post("p1", "velho-c0", "yt", "cancelled", quando=HOJE)
+    feito = fatos.conciliar(copia.caminho, mundo.caminho, AGORA, duvidas=["p1"])
+    assert feito["pendentes"] == [] and copia.posts() == {}
+
+
+def test_a_duvida_sobre_um_post_que_a_copia_conhece_nao_o_duplica(mundo):
+    mundo.post("p1", "velho-c0", "yt", quando=ONTEM)
+    copia = mundo.fotografa()
+    feito = fatos.conciliar(copia.caminho, mundo.caminho, AGORA, duvidas=["p1"])
+    assert [p["id"] for p in feito["pendentes"]] == ["p1"]
+    assert copia.posts() == {("velho-c0", "yt"): ("p1", "scheduled", None)}
+
+
 def test_sem_o_banco_de_agora_o_que_estava_no_meio_fica_para_a_pessoa(mundo):
     """Computador novo: o corte que rodava na hora da copia terminou, e ninguem
     sabe se ja foi postado. A automacao nao pode agenda-lo no escuro."""
@@ -301,6 +381,38 @@ def test_a_conta_refeita_e_a_mesma_conta(mundo):
     assert copia.rodar("SELECT id FROM accounts") == [("yt",)]
 
 
+def test_o_corte_que_mudou_de_conta_nao_sai_nas_duas(mundo):
+    """Depois da copia a pessoa cancelou o corte numa conta e o postou noutra da MESMA
+    plataforma. A agenda da copia ainda tem a primeira, e "o mesmo corte nao vai duas
+    vezes, nem entre canais" -- o motor recusaria agenda-lo ali hoje."""
+    mundo.conta("yt-b", "OutroCanal").conta("tk", "gatoshd", "tiktok")
+    mundo.post("p1", "velho-c0", "yt", quando=AGORA + timedelta(days=1))
+    mundo.post("p2", "velho-c0", "tk", quando=AGORA + timedelta(days=1))
+    mundo.post("p3", "velho-c1", "yt", quando=AGORA + timedelta(days=2))
+    copia = mundo.fotografa()
+    mundo.rodar("UPDATE publications SET status='cancelled' WHERE id='p1'")
+    mundo.post("p4", "velho-c0", "yt-b", "published", quando=HOJE, remoto="vid", saiu=HOJE)
+    _conciliar(copia, mundo)
+    assert copia.posts() == {
+        ("velho-c0", "yt"): ("p1", "cancelled", None),
+        ("velho-c0", "yt-b"): ("p4", "published", "vid"),
+        ("velho-c0", "tk"): ("p2", "scheduled", None),      # outra plataforma e o desenho
+        ("velho-c1", "yt"): ("p3", "scheduled", None)}
+
+
+def test_o_corte_que_hoje_esta_nas_duas_contas_fica_nas_duas(mundo):
+    """De antes da regra, ou porque a pessoa quis: hoje ele saiu numa e espera na
+    outra. Voltar nao decide por ela."""
+    mundo.conta("yt-b", "OutroCanal")
+    mundo.post("p1", "velho-c0", "yt", quando=AGORA + timedelta(days=1))
+    mundo.post("p2", "velho-c0", "yt-b", quando=AGORA + timedelta(hours=-5))
+    copia = mundo.fotografa()
+    mundo.rodar("UPDATE publications SET status='published', remote_id='vid' WHERE id='p2'")
+    assert _conciliar(copia, mundo)["pendentes"] == []
+    assert copia.posts() == {("velho-c0", "yt"): ("p1", "scheduled", None),
+                             ("velho-c0", "yt-b"): ("p2", "published", "vid")}
+
+
 def test_o_link_colado_depois_da_copia_fica(mundo):
     """Sem ele o post nao e medido."""
     mundo.post("p1", "velho-c0", "yt", "published", quando=ONTEM, saiu=ONTEM)
@@ -352,17 +464,19 @@ def test_a_serie_e_a_playlist_dela_continuam(mundo):
 
 def test_a_caixa_de_aprovacao_so_volta_a_perguntar_o_que_ainda_nao_saiu(mundo):
     mundo.conta("tk", "gatos", "tiktok")
-    mundo.projeto("caixa", cortes=5)
-    for i in range(5):
+    mundo.projeto("caixa", cortes=6)
+    for i in range(6):
         mundo.por("clip_approvals", id=f"a{i}", clip_id=f"caixa-c{i}", channel_id="canal",
                   status="esperando")
     copia = mundo.fotografa()
-    mundo.rodar("UPDATE clip_approvals SET status='aprovado' WHERE id IN ('a0', 'a1', 'a4')")
+    mundo.rodar("UPDATE clip_approvals SET status='aprovado' WHERE id IN ('a0', 'a1', 'a4', 'a5')")
     mundo.rodar("UPDATE clip_approvals SET status='recusado' WHERE id='a2'")
     mundo.post("p0", "caixa-c0", "yt", "published", quando=HOJE, saiu=HOJE)
     mundo.post("p1", "caixa-c1", "yt", quando=AGORA + timedelta(hours=1))
     mundo.post("p4", "caixa-c4", "yt", "published", quando=HOJE, saiu=HOJE)
     mundo.post("p5", "caixa-c4", "tk", quando=AGORA + timedelta(hours=2))
+    mundo.post("p6", "caixa-c5", "yt", "published", quando=HOJE, saiu=HOJE)
+    mundo.post("p7", "caixa-c5", "tk", "cancelled", quando=AGORA + timedelta(hours=2))
     # E um projeto que a copia nao conhece, com um corte aprovado e nao postado.
     mundo.projeto("depois", cortes=2)
     mundo.por("clip_approvals", id="b0", clip_id="depois-c0", channel_id="canal",
@@ -375,6 +489,7 @@ def test_a_caixa_de_aprovacao_so_volta_a_perguntar_o_que_ainda_nao_saiu(mundo):
         "a1": "esperando",      # a agenda que a aprovacao criou ficou para tras
         "a2": "recusado", "a3": "esperando",
         "a4": "esperando",      # saiu numa conta, e faltava a outra
+        "a5": "aprovado",       # saiu numa, e a pessoa tirou a outra da fila
         "b0": "esperando", "b1": "recusado"}
     assert copia.rodar("SELECT decided_at FROM clip_approvals WHERE id='b0'") == [(None,)]
 
@@ -477,7 +592,7 @@ def test_ou_entra_tudo_ou_nao_entra_nada(mundo, monkeypatch):
     mundo.projeto("novo")
     mundo.post("p1", "novo-c0", "yt", "published", quando=HOJE, remoto="v", saiu=HOJE)
 
-    def quebra(con):
+    def quebra(*a):
         raise sqlite3.OperationalError("disco")
     monkeypatch.setattr(fatos, "_levar_a_automacao", quebra)
     feito = _conciliar(copia, mundo)

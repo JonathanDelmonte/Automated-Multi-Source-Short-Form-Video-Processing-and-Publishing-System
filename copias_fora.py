@@ -464,6 +464,11 @@ def _original(pasta: str, anotado: Optional[dict]) -> tuple:
     return nome, {"meta": chave, "nome": nome}
 
 
+def _diz_que_e_projeto(rel: str) -> bool:
+    """O arquivo que faz de uma pasta um projeto, e que aponta para os outros."""
+    return "/" not in rel and (rel.endswith("_metadata.json") or rel in _DE_PROJETO)
+
+
 def e_projeto(pasta: str) -> bool:
     return bool(glob.glob(os.path.join(glob.escape(pasta), "*_metadata.json"))
                 or any(os.path.isfile(os.path.join(pasta, n)) for n in _DE_PROJETO))
@@ -614,7 +619,9 @@ def _espelhar(data_dir, output_dir, uploads_dir, raiz, instalacao, projetos, ori
         nome, anotacao = _original(pasta, anotado.get("original"))
         todos = arquivos_do_projeto(pasta, _enviados(uploads_dir, job_id),
                                     originais=originais, nome_do_original=nome)
-        if any(agora.timestamp() - m / 1e9 < ASSENTADO_S for _r, _c, _t, m in todos):
+        # `abs`: com a data no futuro (o relogio do computador estava errado no dia),
+        # "ha menos de um minuto" seria verdade ate aquele dia chegar.
+        if any(abs(agora.timestamp() - m / 1e9) < ASSENTADO_S for _r, _c, _t, m in todos):
             continue        # alguem esta mexendo nele agora
         destino = os.path.join(base, job_id)
         ja = dict(anotado.get("arquivos") or {})
@@ -629,6 +636,14 @@ def _espelhar(data_dir, output_dir, uploads_dir, raiz, instalacao, projetos, ori
                 livre = _livre(os.path.join(raiz, NOSSA_PASTA))
                 if livre is not None and livre < sum(t for _r, _c, t in faltam) + RESERVA:
                     raise _SemEspaco
+            # Se o computador morrer no meio, o que chegou ainda vale. Num projeto que
+            # la nao existe, o metadata vai na frente: sem ele os cortes seriam uma
+            # pasta que lista nenhuma mostra. Num que so mudou, vai por ultimo: ate la
+            # vale o de antes, que aponta para arquivos que estao la.
+            novo_la = not e_projeto(destino)
+            faltam.sort(key=lambda f: _diz_que_e_projeto(f[0]) != novo_la)
+            if novo_la:
+                _anotar_na_lista(base, job_id, projeto, None)       # indo, com o nome
             for rel, caminho, _t in faltam:
                 ja[rel] = list(_copiar_arquivo(
                     caminho, os.path.join(destino, *rel.split("/")), parar))
@@ -666,10 +681,11 @@ def _espelhar(data_dir, output_dir, uploads_dir, raiz, instalacao, projetos, ori
 
 
 def _guardar_parcial(data_dir, espelho, job_id, ja, sumidos, original) -> None:
-    """O que ja foi, foi: a proxima volta continua dali."""
+    """O que ja foi, foi: a proxima volta continua dali. `parcial`: quando ele
+    terminar, a lista de la muda, mesmo que nao falte nenhum arquivo."""
     if ja:
         espelho["projetos"][job_id] = {"arquivos": ja, "sumidos": sumidos,
-                                       "original": original}
+                                       "original": original, "parcial": True}
         with contextlib.suppress(OSError):
             _gravar_espelho(data_dir, espelho)
 
@@ -699,17 +715,19 @@ def _ler_lista(base: str) -> dict:
     return dados if isinstance(dados.get("projetos"), dict) else {"projetos": {}}
 
 
-def _anotar_na_lista(base: str, job_id: str, projeto: Optional[dict], todos: Iterable) -> None:
+def _anotar_na_lista(base: str, job_id: str, projeto: Optional[dict],
+                     todos: Optional[list]) -> None:
     """A lista do lado de la: num computador novo, os titulos saem dela, sem
-    baixar da nuvem o metadata de cada projeto."""
+    baixar da nuvem o metadata de cada projeto. Sem `todos`, ele ainda esta indo.
+    Sem `projeto`, sai da lista."""
     lista = _ler_lista(base)
     if projeto is None:
         lista["projetos"].pop(job_id, None)
     else:
-        todos = list(todos)
         lista["projetos"][job_id] = {
             "titulo": projeto.get("titulo"), "criado_em": projeto.get("criado_em"),
-            "arquivos": len(todos), "bytes": sum(t for _r, _c, t, _m in todos)}
+            **({"incompleto": True} if todos is None else
+               {"arquivos": len(todos), "bytes": sum(t for _r, _c, t, _m in todos)})}
     copias._gravar_json(os.path.join(base, LISTA), lista)
 
 
@@ -760,7 +778,7 @@ def _tirar_apagados(data_dir, output_dir, raiz, instalacao, agora) -> list:
         if os.path.exists(pasta):
             continue                                  # preso: fica para a proxima
         with contextlib.suppress(OSError):
-            _anotar_na_lista(base, job_id, None, ())
+            _anotar_na_lista(base, job_id, None, None)
         espelho = copias._ler_json(os.path.join(copias.pasta_das_copias(data_dir), ESPELHO))
         if (espelho.get("projetos") or {}).pop(job_id, None) is not None:
             _gravar_espelho(data_dir, espelho)
@@ -807,8 +825,9 @@ def copia_de_la(raiz: str, instalacao: str, nome: str) -> Optional[str]:
 
 
 def projetos_de_la(raiz: str, instalacao: str) -> list:
-    """`[{"id", "titulo", "criado_em", "arquivos", "bytes"}]`, do mais novo ao
-    mais velho. Quem manda e a pasta; a lista so da os nomes."""
+    """`[{"id", "titulo", "criado_em", "arquivos", "bytes", "incompleto"}]`, do mais
+    novo ao mais velho. Quem manda e a pasta; a lista so da os nomes, e diz quem
+    ainda estava indo quando o programa parou."""
     base = os.path.join(pasta_da_instalacao(raiz, instalacao), PROJETOS)
     try:
         nomes = [n for n in os.listdir(base) if _PROJETO.match(n)
@@ -824,7 +843,9 @@ def projetos_de_la(raiz: str, instalacao: str) -> list:
             with contextlib.suppress(OSError):
                 criado = os.path.getmtime(os.path.join(base, nome))
         saida.append({"id": nome, "titulo": dados.get("titulo"), "criado_em": criado,
-                      "arquivos": dados.get("arquivos"), "bytes": dados.get("bytes")})
+                      "arquivos": dados.get("arquivos"), "bytes": dados.get("bytes"),
+                      "incompleto": bool(dados.get("incompleto")
+                                         or (lista and nome not in lista))})
     saida.sort(key=lambda p: p["criado_em"] or 0, reverse=True)
     return saida
 

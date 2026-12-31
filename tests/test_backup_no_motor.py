@@ -1048,6 +1048,61 @@ class TestConferencia:
         assert sorted(vistos) == [("youtube:0", T), ("youtube:2", T)]
 
 
+    def test_trocar_de_copia_sem_responder_nao_posta_de_novo(self, motor):
+        """O caso inteiro, com a automacao: o banco quebrou; a pessoa volta para a copia
+        de hoje, ve a lista, e sem responder troca pela de ontem -- que tem o video ainda
+        como "novo". Os cortes dele podem ter saido, e a automacao os agendaria outra vez."""
+        canal = _canal("Receita")
+        conta = _chama("POST", "/api/contas", {"platform": "youtube", "handle": "canal"}).json()
+        assert _chama("PATCH", f"/api/canais/{canal}",
+                      {"contas": [conta["id"]]}).status_code == 200
+        assert _chama("PUT", f"/api/canais/{canal}/receita", {
+            "spec": {"fonte": {"tipo": "links", "links": ["https://youtu.be/abcdefghijk"]}},
+            "ativa": True, "confirmar_direitos": True}).status_code == 200
+
+        async def _candidato(**campos):
+            async with db.tenant() as t:
+                achados = await t.all(db_models.Candidate)
+                if not achados:
+                    (receita,) = await t.all(db_models.Recipe)
+                    achados = [t.add(db_models.Candidate(
+                        recipe_id=receita.id, key="youtube:abcdefghijk", license="cc-by",
+                        url="https://youtu.be/abcdefghijk", status="novo"))]
+                for campo, valor in campos.items():
+                    setattr(achados[0], campo, valor)
+                await t.commit()
+                return achados[0].status
+        corre(_candidato)
+        pasta = copias.pasta_das_copias(str(motor.dados))
+        ontem = f"virtu-clips_{datetime.now() - timedelta(days=1):%Y-%m-%d}_10-00-00_mao.zip"
+        os.replace(os.path.join(pasta, _copiar()), os.path.join(pasta, ontem))
+        job_id = _projeto(motor, quantos=3, canal=canal)
+        pubs = _agendar(job_id, daqui_a=timedelta(minutes=-5))
+        corre(lambda: _candidato(status="processado", job_id=job_id,
+                                 decided_at=datetime.now(timezone.utc)))
+        hoje = _copiar()
+        db.reset_engine()
+        with open(app_module._banco_em_disco(), "wb") as f:
+            f.write(b"isto nao e um banco" * 400)
+
+        for nome in (hoje, ontem):
+            _voltar(motor, nome)
+            assert _reabrir(motor)["ok"] is True
+            tela = self._tela()
+            assert sorted(p["id"] for p in tela["pendentes"]) == sorted(pubs)
+            assert tela["leu_o_de_agora"] is False, "a tela manda olhar cada conta"
+        r = _chama("POST", "/api/backup/conferencia", {
+            "sairam": pubs[:2], "nao_sairam": pubs[2:], "terminar": True})
+        assert r.status_code == 200 and r.json()["conferencia"] is None, r.text
+        assert corre(_candidato) == "processado", "a automacao terminou o servico dela"
+
+        async def _todas():
+            async with db.tenant() as t:
+                return {p.id: p.status for p in await t.all(db_models.Publication)}
+        assert corre(_todas) == {pubs[0]: "published", pubs[1]: "published",
+                                 pubs[2]: "scheduled"}
+
+
 # --------------------------------------------------------------------------- #
 # Os projetos do disco e o banco que voltou
 # --------------------------------------------------------------------------- #

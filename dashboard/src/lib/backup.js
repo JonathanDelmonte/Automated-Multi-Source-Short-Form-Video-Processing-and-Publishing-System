@@ -304,16 +304,22 @@ export function paraVoltar(instalacoes, copiasDaqui) {
     .filter((i) => i.copias.length > 0 || (!i.daqui && i.projetos > 0));
 }
 
-// Os projetos que estão lá e não aqui: `{ projetos, bytes, texto }`.
+// Os projetos que estão lá e não aqui: `{ projetos, bytes, texto, aviso }`. O
+// `aviso` fala dos que ainda estavam indo quando o programa parou.
 export function faltamAqui(projetos) {
   const lista = (projetos || []).filter((p) => !p.aqui);
   const total = lista.reduce((soma, p) => soma + (Number(p.bytes) || 0), 0);
+  const metade = lista.filter((p) => p.incompleto).length;
+  const quem = lista.length === 1 ? 'Ele não terminou de ser guardado'
+    : plural(metade, 'deles não terminou de ser guardado', 'deles não terminaram de ser guardados');
   return {
     projetos: lista,
     bytes: total,
     texto: lista.length === 0 ? null
       : `${plural(lista.length, 'projeto guardado lá não está', 'projetos guardados lá não estão')} neste computador`
         + `${total > 0 ? ` (${bytes(total)})` : ''}.`,
+    aviso: metade === 0 ? null
+      : `${quem}: ${metade === 1 ? 'volta' : 'voltam'} com o que chegou lá.`,
   };
 }
 

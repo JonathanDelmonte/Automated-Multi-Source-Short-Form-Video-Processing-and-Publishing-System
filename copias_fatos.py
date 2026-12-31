@@ -30,6 +30,13 @@ Sem o banco de agora (computador novo, banco quebrado) nada disto se sabe. Ai o
 que a automacao tinha no meio do caminho na hora da copia fica para a pessoa
 (`_cautela`): ela confere e agenda a mao, em vez de o programa postar no escuro.
 
+**E o que ela ainda nao respondeu continua sendo pergunta** (`duvidas`). Quem volta
+para uma copia, olha a lista e troca por outra antes de terminar nao disse nada
+sobre aqueles posts: a copia seguinte pode nem os conhecer, e a automacao agendaria
+os cortes deles outra vez. A pergunta que nao cabe no banco que volta (a conta nao
+existe nele, ou a pessoa esta desfazendo a volta) nao e feita -- e ai a automacao
+nao mexe naquele video: a mesma `_cautela`.
+
 Stdlib pura, como o `copias.py`, que o chama. As tabelas e as chaves saem do
 proprio banco (`PRAGMA`), entao uma copia de uma versao antiga recebe o que cabe.
 """
@@ -40,7 +47,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime, timezone
-from typing import Mapping, Optional
+from typing import Iterable, Mapping, Optional
 
 
 def hora_do_sqlite(quando: datetime) -> str:
@@ -185,11 +192,13 @@ def _numero_do_corte(rubrica) -> Optional[int]:
     return numero if isinstance(numero, int) and not isinstance(numero, bool) else None
 
 
-def _levar_os_posts(con) -> tuple:
-    """`(quantos posts a copia passou a conhecer, {id de agora: id na copia})`."""
+def _levar_os_posts(con, duvidas: set, perguntar: bool) -> tuple:
+    """`(quantos posts a copia passou a conhecer, {id de agora: id na copia},
+    {projetos com um post em duvida que ficou de fora})`."""
     if not (_nos_dois(con, "publications") and _nos_dois(con, "clips")
             and _nos_dois(con, "accounts")):
-        return 0, {}
+        return 0, {}, set()
+    da_copia = {l[0] for l in con.execute("SELECT id FROM main.accounts")}
     # A conta criada depois da copia que ja postou: o post precisa de onde ficar.
     # A que so mudou de id (apagada e refeita) e a mesma conta, e nao entra outra.
     _levar_linhas(con, "accounts",
@@ -220,31 +229,47 @@ def _levar_os_posts(con) -> tuple:
     nomes = [c for c in colunas(con, "publications") if c in colunas(con, "publications", "agora")]
     lista = ", ".join(f'"{c}"' for c in nomes)
     tem_remoto = "remote_id" in nomes
-    levados, de_para = 0, {}
-    for pub, clip_id, conta, tenant, job_id, rubrica, plataforma, handle in con.execute(
-            f"SELECT p.id, p.clip_id, p.account_id, p.tenant_id, {corte_de_la}, x.platform, "
-            "x.handle FROM agora.publications p JOIN agora.clips c ON c.id = p.clip_id "
-            "JOIN agora.accounts x ON x.id = p.account_id WHERE p.status = 'published'"
-            ).fetchall():
+
+    def entra(pub: str, corte: str, conta: str, status: str) -> None:
+        trocas = {"clip_id": corte, "account_id": conta}
+        valores = ", ".join(f":{c}" if c in trocas else f'"{c}"' for c in nomes)
+        sql = (f"INSERT INTO main.publications ({lista}) SELECT {{valores}} "
+               "FROM agora.publications WHERE id = :de")
+        try:
+            con.execute(sql.format(valores=valores), {**trocas, "de": pub})
+        except sqlite3.IntegrityError:
+            # Um driver que a regra daquela versao nao conhece. O post aconteceu:
+            # entra como feito a mao.
+            con.execute(sql.format(valores=valores.replace('"driver"', "'manual'")),
+                        {**trocas, "de": pub})
+        na_copia[(corte, conta)] = (pub, status)
+
+    levados, de_para, sem_resposta = 0, {}, set()
+    sairam, na_fila_de_hoje = [], set()
+    for pub, status, clip_id, conta, tenant, job_id, rubrica, plataforma, handle in con.execute(
+            f"SELECT p.id, p.status, p.clip_id, p.account_id, p.tenant_id, {corte_de_la}, "
+            "x.platform, x.handle FROM agora.publications p "
+            "JOIN agora.clips c ON c.id = p.clip_id "
+            "JOIN agora.accounts x ON x.id = p.account_id").fetchall():
         corte = clip_id if clip_id in cortes else por_numero.get((job_id, _numero_do_corte(rubrica)))
         conta = conta if conta in contas else por_nome.get((tenant, plataforma,
                                                             (handle or "").lower()))
+        na_fila = status in ("scheduled", "publishing")
+        if na_fila and pub in duvidas and (corte, conta) not in na_copia:
+            if perguntar and corte is not None and conta in da_copia:
+                entra(pub, corte, conta, status)
+            else:
+                sem_resposta.add(job_id)
         if corte is None or conta is None:
             continue
+        if status != "published":
+            if na_fila:
+                na_fila_de_hoje.add((corte, conta))
+            continue
+        sairam.append((corte, conta, plataforma))
         aqui = na_copia.get((corte, conta))
         if aqui is None:
-            trocas = {"clip_id": corte, "account_id": conta}
-            valores = ", ".join(f":{c}" if c in trocas else f'"{c}"' for c in nomes)
-            sql = (f"INSERT INTO main.publications ({lista}) SELECT {{valores}} "
-                   "FROM agora.publications WHERE id = :de")
-            try:
-                con.execute(sql.format(valores=valores), {**trocas, "de": pub})
-            except sqlite3.IntegrityError:
-                # Um driver que a regra daquela versao nao conhece. O post
-                # aconteceu: entra como feito a mao.
-                con.execute(sql.format(valores=valores.replace('"driver"', "'manual'")),
-                            {**trocas, "de": pub})
-            na_copia[(corte, conta)] = (pub, "published")
+            entra(pub, corte, conta, "published")
             de_para[pub] = pub
             levados += 1
             continue
@@ -258,7 +283,29 @@ def _levar_os_posts(con) -> tuple:
             con.execute("UPDATE main.publications SET remote_id = COALESCE(remote_id, "
                         "(SELECT remote_id FROM agora.publications WHERE id = ?)) WHERE id = ?",
                         (pub, aqui[0]))
-    return levados, de_para
+    _nao_repetir(con, sairam, na_fila_de_hoje)
+    return levados, de_para, sem_resposta
+
+
+def _nao_repetir(con, sairam: list, na_fila_de_hoje: set) -> None:
+    """O corte que mudou de conta depois da copia: tirado da fila de uma e postado
+    noutra da MESMA plataforma. A agenda que volta ainda tem a primeira, e o mesmo
+    corte sairia nas duas -- o que o motor recusa ao agendar
+    (`publish_queue._repetido_na_plataforma`), e que o laco nao pergunta de novo.
+
+    So sai da agenda o que hoje nao esta mais na fila: um corte que a pessoa tem
+    nas duas contas continua nas duas."""
+    na_agenda: dict = {}
+    for pub, corte, conta, plataforma in con.execute(
+            "SELECT p.id, p.clip_id, p.account_id, x.platform FROM main.publications p "
+            "JOIN main.accounts x ON x.id = p.account_id "
+            "WHERE p.status IN ('scheduled', 'publishing')").fetchall():
+        na_agenda.setdefault((corte, plataforma), []).append((pub, conta))
+    saem = {pub for corte, conta, plataforma in sairam
+            for pub, outra in na_agenda.get((corte, plataforma), ())
+            if outra != conta and (corte, outra) not in na_fila_de_hoje}
+    con.executemany("UPDATE main.publications SET status = 'cancelled' WHERE id = ?",
+                    [(pub,) for pub in sorted(saem)])
 
 
 def _levar_o_dos_posts(con, de_para: Mapping) -> None:
@@ -324,7 +371,7 @@ def juntar_estado(da_copia: dict, de_agora: dict) -> dict:
     return junto
 
 
-def _levar_a_automacao(con) -> None:
+def _levar_a_automacao(con, duvidas: set, sem_resposta: set) -> None:
     if _nos_dois(con, "candidates"):
         mais_nova = ("a.decided_at IS NOT NULL AND (m.decided_at IS NULL "
                      "OR a.decided_at > m.decided_at)")
@@ -332,11 +379,12 @@ def _levar_a_automacao(con) -> None:
         # nao volta. `processando` faz a automacao terminar o servico de novo --
         # ela pula o que ja foi ao ar, que o passo dos posts acabou de trazer.
         # Menos a que ja voltou de outra copia sem ninguem saber o que saiu.
-        terminar = [l[0] for l in con.execute(
-            "SELECT a.id FROM agora.candidates a LEFT JOIN main.candidates m ON m.id = a.id "
+        terminar = con.execute(
+            "SELECT a.id, a.job_id FROM agora.candidates a "
+            "LEFT JOIN main.candidates m ON m.id = a.id "
             "WHERE a.status = 'processado' AND a.job_id IS NOT NULL "
             f"AND COALESCE(a.reason, '') <> ? AND (m.id IS NULL OR ({mais_nova}))",
-            (CONFIRA,)).fetchall()]
+            (CONFIRA,)).fetchall()
         _levar_linhas(con, "candidates")
         con.execute(
             "UPDATE main.candidates AS m SET (status, reason, job_id, decided_at) = "
@@ -344,7 +392,9 @@ def _levar_a_automacao(con) -> None:
             " WHERE a.id = m.id) WHERE EXISTS (SELECT 1 FROM agora.candidates a "
             f" WHERE a.id = m.id AND {mais_nova})")
         con.executemany("UPDATE main.candidates SET status = 'processando' WHERE id = ?",
-                        [(i,) for i in terminar])
+                        [(i,) for i, projeto in terminar if projeto not in sem_resposta])
+        con.executemany("UPDATE main.candidates SET reason = ? WHERE id = ?",
+                        [(CONFIRA, i) for i, projeto in terminar if projeto in sem_resposta])
     if _nos_dois(con, "recipes") and "state_json" in colunas(con, "recipes"):
         for receita, da_copia, de_agora in con.execute(
                 "SELECT m.id, m.state_json, a.state_json FROM main.recipes m "
@@ -352,49 +402,56 @@ def _levar_a_automacao(con) -> None:
             con.execute("UPDATE main.recipes SET state_json = ? WHERE id = ?",
                         (json.dumps(juntar_estado(_json(da_copia), _json(de_agora)),
                                     ensure_ascii=False), receita))
-    _levar_as_aprovacoes(con)
+    _levar_as_aprovacoes(con, duvidas)
 
 
-#: Um corte aprovado cujos posts ja sairam TODOS: nao ha mais o que aprovar.
+#: Um corte aprovado cujos posts ja sairam TODOS: nao ha mais o que aprovar. O que
+#: a pessoa tirou da fila nao conta como um que falta. Nem o que pode ter saido:
+#: aprovar de novo o postaria outra vez.
 _JA_SAIU_INTEIRO = ("EXISTS (SELECT 1 FROM agora.publications x WHERE x.clip_id = a.clip_id "
-                    "        AND x.status = 'published') "
+                    "        AND x.status <> 'cancelled') "
                     "AND NOT EXISTS (SELECT 1 FROM agora.publications x "
-                    "        WHERE x.clip_id = a.clip_id AND x.status <> 'published')")
+                    "        WHERE x.clip_id = a.clip_id "
+                    "        AND x.status NOT IN ('published', 'cancelled') "
+                    "        AND x.id NOT IN (SELECT value FROM json_each(:duvidas)))")
 
 
-def _levar_as_aprovacoes(con) -> None:
+def _levar_as_aprovacoes(con, duvidas: set) -> None:
     """A caixa de aprovacao: a recusa fica, e o aprovado que ainda nao saiu volta
     a esperar -- a agenda que a aprovacao dele criou ficou para tras."""
     if not (_nos_dois(con, "clip_approvals") and _nos_dois(con, "publications")):
         return
     decidida = f"a.status = 'recusado' OR (a.status = 'aprovado' AND {_JA_SAIU_INTEIRO})"
-    _levar_linhas(con, "clip_approvals", decidida)
+    args = {"duvidas": json.dumps(sorted(duvidas))}
+    _levar_linhas(con, "clip_approvals", decidida, args)
     _levar_linhas(con, "clip_approvals", trocar={"status": "esperando", "decided_at": None})
     con.execute(
         "UPDATE main.clip_approvals AS m SET (status, decided_at) = (SELECT a.status, "
         " a.decided_at FROM agora.clip_approvals a WHERE a.id = m.id) "
         "WHERE m.status = 'esperando' AND EXISTS (SELECT 1 FROM agora.clip_approvals a "
-        f" WHERE a.id = m.id AND ({decidida}))")
+        f" WHERE a.id = m.id AND ({decidida}))", args)
 
 
 # --------------------------------------------------------------------------- #
 # Juntar tudo
 # --------------------------------------------------------------------------- #
 
-def levar_os_fatos(con, banco_atual: str) -> dict:
+def levar_os_fatos(con, banco_atual: str, duvidas: Iterable[str] = (),
+                   perguntar: bool = True) -> dict:
     """Poe no banco que volta (`con`) o que o de agora sabe que aconteceu.
     `{"levadas": quantos posts, "projetos": [ids]}`. Tudo ou nada: levanta
     `sqlite3.Error` sem ter mudado coisa alguma."""
     # Nao usa a URI de so-leitura do SQLite: um banco que ficou com o diario de
     # uma escrita interrompida precisa ser recuperado antes de ser lido.
+    duvidas = set(duvidas)
     con.execute("ATTACH DATABASE ? AS agora", (banco_atual,))
     try:
         con.execute("BEGIN IMMEDIATE")
         projetos = _levar_os_projetos(con)
         _manter_as_senhas(con)
-        levadas, de_para = _levar_os_posts(con)
+        levadas, de_para, sem_resposta = _levar_os_posts(con, duvidas, perguntar)
         _levar_o_dos_posts(con, de_para)
-        _levar_a_automacao(con)
+        _levar_a_automacao(con, duvidas, sem_resposta)
         con.execute("COMMIT")
         return {"levadas": levadas, "projetos": projetos}
     except sqlite3.Error:
@@ -407,7 +464,8 @@ def levar_os_fatos(con, banco_atual: str) -> dict:
 
 
 def conciliar(banco_da_copia: str, banco_atual: Optional[str],
-              agora: Optional[datetime] = None) -> dict:
+              agora: Optional[datetime] = None, duvidas: Iterable[str] = (),
+              perguntar: bool = True) -> dict:
     """Poe o banco que volta de acordo com o que ja se sabe, e diz o que sobra
     para a pessoa conferir.
 
@@ -415,7 +473,9 @@ def conciliar(banco_da_copia: str, banco_atual: Optional[str],
     "pendentes": [{"id", "tenant_id"}]}`. Pendente e o post que a copia tem na
     agenda com a hora ja passada: pode ter saido depois dela, ou nao. O que estava
     SUBINDO na hora da copia conta como um deles -- ninguem mais vai fechar
-    aquela linha."""
+    aquela linha. `duvidas`: os posts que uma conferencia de antes, que ninguem
+    terminou, ainda pergunta (os ids do banco de agora). Sem `perguntar`, eles nao vem
+    para esta."""
     agora_txt = hora_do_sqlite(agora or datetime.now(timezone.utc))
     con = sqlite3.connect(banco_da_copia, isolation_level=None, timeout=30)
     try:
@@ -427,7 +487,8 @@ def conciliar(banco_da_copia: str, banco_atual: Optional[str],
         con.execute("COMMIT")
         if banco_atual and os.path.exists(banco_atual):
             try:
-                saida.update(levar_os_fatos(con, banco_atual), leu_o_de_agora=True)
+                saida.update(levar_os_fatos(con, banco_atual, duvidas, perguntar),
+                             leu_o_de_agora=True)
             except sqlite3.Error as e:
                 # O banco de agora quebrado e um dos motivos de voltar: segue so
                 # com a copia, e a lista de conferir fica maior.

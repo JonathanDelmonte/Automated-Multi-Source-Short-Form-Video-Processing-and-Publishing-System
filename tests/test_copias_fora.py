@@ -404,6 +404,16 @@ def test_projeto_em_andamento_ou_recem_mexido_espera(casa):
     assert not os.path.exists(casa.de_la("projetos"))
 
 
+def test_a_data_no_futuro_nao_deixa_o_projeto_de_fora(casa):
+    """O relogio do computador estava errado no dia em que o projeto saiu: "mexido ha
+    menos de um minuto" seria verdade ate aquela data chegar, sem uma linha de log."""
+    casa.escolher(projetos=True)
+    futuro = (AGORA + timedelta(days=400)).timestamp()
+    os.utime(os.path.join(casa.saida, A, "Gatos_clip_1.mp4"), (futuro, futuro))
+    assert casa.rodar()["espelho"]["em_dia"] == 2
+    assert os.path.isfile(casa.de_la("projetos", A, "Gatos_clip_1.mp4"))
+
+
 def test_um_video_comecando_para_o_espelho_e_ele_continua_depois(casa):
     casa.escolher(projetos=True)
     voltas = []
@@ -418,6 +428,79 @@ def test_um_video_comecando_para_o_espelho_e_ele_continua_depois(casa):
     segundo = casa.rodar(agora=AGORA + timedelta(hours=1))["espelho"]
     assert segundo["situacao"] == "ok"
     assert primeiro["arquivos"] + segundo["arquivos"] == 10       # nada foi duas vezes
+
+
+def _parar_depois_de(monkeypatch, quantos):
+    """O computador morre depois de `quantos` arquivos chegarem la."""
+    copiar, feitos = fora._copiar_arquivo, []
+
+    def contado(origem, destino, parar):
+        if len(feitos) >= quantos:
+            raise fora.Pausa
+        feitos.append(os.path.basename(destino))
+        return copiar(origem, destino, parar)
+    monkeypatch.setattr(fora, "_copiar_arquivo", contado)
+    return feitos
+
+
+def test_o_projeto_que_parou_no_meio_volta_com_o_que_chegou(casa, tmp_path, monkeypatch):
+    """Sem o metadata, os cortes que chegaram seriam uma pasta que a lista nao mostra:
+    na primeira vez de um projeto, ele vai na frente."""
+    casa.escolher(projetos=True)
+    feitos = _parar_depois_de(monkeypatch, 7)       # o primeiro inteiro (5) e mais dois
+    assert casa.rodar()["espelho"]["situacao"] == "pausado"
+    assert feitos[0] == feitos[5] == "Gatos_metadata.json"
+    monkeypatch.undo()
+    de_la = {p["id"]: p for p in fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data))}
+    assert (de_la[A]["incompleto"], de_la[B]["incompleto"]) == (False, True)
+    assert de_la[B]["titulo"] == f"Projeto {B[:1]}"
+    assert de_la[B]["bytes"] is None, "o tamanho dele inteiro nao e o que volta"
+    novo = _computador_novo(casa, tmp_path)
+    assert sorted(_trazer(casa, novo, [A, B])["trazidos"]) == [A, B]
+    assert fora.e_projeto(os.path.join(novo["saida"], B))
+    # A volta seguinte termina o que faltava, e ele deixa de estar pela metade.
+    casa.rodar(agora=AGORA + timedelta(hours=1))
+    assert not any(p["incompleto"] for p in
+                   fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data)))
+
+
+def test_o_projeto_inteiro_cuja_lista_nao_gravou_nao_fica_incompleto(casa, monkeypatch):
+    """Os arquivos chegaram todos, e a nuvem caiu na hora de anotar."""
+    casa.escolher(projetos=True)
+    anotar = fora._anotar_na_lista
+
+    def cai(base, job_id, projeto, todos):
+        if todos is not None:
+            raise OSError(5, "caiu")
+        return anotar(base, job_id, projeto, todos)
+    with monkeypatch.context() as m:
+        m.setattr(fora, "_anotar_na_lista", cai)
+        casa.rodar()
+    de_la = fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data))
+    assert de_la and all(p["incompleto"] for p in de_la)
+    casa.rodar(agora=AGORA + timedelta(hours=1))
+    de_la = fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data))
+    assert not any(p["incompleto"] for p in de_la) and all(p["bytes"] for p in de_la)
+
+
+def test_a_mudanca_que_parou_no_meio_nao_estraga_o_que_ja_estava_la(casa, monkeypatch):
+    """Uma legenda nova: o metadata novo aponta para o arquivo novo. La, ate esse
+    arquivo chegar, vale o metadata de antes -- com o novo na frente, o corte sumiria
+    do projeto trazido de volta."""
+    casa.escolher(projetos=True)
+    casa.rodar()
+    pasta = os.path.join(casa.saida, A)
+    escrever(os.path.join(pasta, "subtitled_2_Gatos_clip_1.mp4"), b"legenda nova",
+             MEXIDO + 600)
+    escrever(os.path.join(pasta, "Gatos_metadata.json"),
+             {"source_video": "Gatos.mp4", "shorts": [{"title": "novo"}]}, MEXIDO + 600)
+    feitos = _parar_depois_de(monkeypatch, 1)
+    casa.rodar(agora=AGORA + timedelta(hours=1))
+    assert feitos == ["subtitled_2_Gatos_clip_1.mp4"]
+    with open(casa.de_la("projetos", A, "Gatos_metadata.json"), encoding="utf-8") as f:
+        assert json.load(f)["shorts"] == [{"title": "Gatos"}]
+    assert not [p for p in fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data))
+                if p["incompleto"]]
 
 
 def test_sem_espaco_para_antes_de_encher_o_disco(casa, monkeypatch):
@@ -639,6 +722,8 @@ def test_sem_a_lista_os_projetos_ainda_aparecem(casa):
     os.remove(casa.de_la("projetos", "projetos.json"))
     de_la = fora.projetos_de_la(casa.raiz, copias.instalacao(casa.data))
     assert {p["id"] for p in de_la} == {A, B} and de_la[0]["titulo"] is None
+    # A lista que se perdeu nao diz que os projetos estao pela metade.
+    assert not any(p["incompleto"] for p in de_la)
 
 
 def _com_prazo(funcao, segundos=20):

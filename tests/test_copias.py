@@ -969,11 +969,116 @@ def test_a_copia_de_outro_computador_nao_e_a_daqui(data, tmp_path):
     conferencia = copias.conferencia(novo)
     assert conferencia["leu_o_de_agora"] and conferencia["de_outra"]
     assert copias.daqui(novo) == {meu, do_outro}
-    # Dali em diante as dela sao daqui, e desfazer tambem e voltar a uma daqui.
-    for copia in (de_la, _fazer(novo, agora=AGORA + timedelta(hours=1))["caminho"], antes):
+    # Sem terminar a conferencia, a duvida continua: na mesma copia de novo, e na que
+    # foi feita aqui no meio, que carrega a agenda do outro.
+    for copia in (de_la, _fazer(novo, agora=AGORA + timedelta(hours=1))["caminho"]):
         _volta(novo, copia, agora=AGORA + timedelta(hours=2))
-        assert copias.conferencia(novo)["de_outra"] is False
+        assert copias.conferencia(novo)["de_outra"] is True
+    # Desfazer e voltar para a agenda DESTE computador -- e nao responde pela outra.
+    _volta(novo, antes, agora=AGORA + timedelta(hours=2))
+    assert copias.conferencia(novo)["de_outra"] is False
     assert copias.instalacao(novo) == meu and copias.daqui(novo) == {meu, do_outro}
+    assert copias.terminar_conferencia(novo)
+    _volta(novo, de_la, agora=AGORA + timedelta(hours=2))
+    assert copias.conferencia(novo)["de_outra"] is True
+    # Conferida, dali em diante as dela sao daqui.
+    assert copias.terminar_conferencia(novo) and copias.em_duvida(novo) == {}
+    _volta(novo, de_la, agora=AGORA + timedelta(hours=2))
+    assert copias.conferencia(novo)["de_outra"] is False
+
+
+def test_trocar_de_copia_antes_de_responder_nao_responde_nada(data, tmp_path, monkeypatch):
+    """O computador novo: volta para a copia de hoje, olha a lista, e troca pela de
+    ontem, que nem conhece aquele post. Ele pode ter saido -- a pergunta continua, com
+    o aviso de que o programa nao tem como saber."""
+    ontem = _fazer(data, agora=ONTEM)["caminho"]
+    publicar(_banco(data), "p1", "c1", quando=AGORA - timedelta(hours=2))
+    publicar(_banco(data), "p2", "c2", quando=AGORA + timedelta(hours=2))
+    hoje = _fazer(data, agora=AGORA - timedelta(hours=3))["caminho"]
+    novo = str(tmp_path / "novo")
+    os.makedirs(novo)
+
+    def pergunta():
+        c = copias.conferencia(novo)
+        assert c["de_outra"] is True
+        return [p["id"] for p in c["pendentes"]]
+    _volta(novo, hoje)
+    assert pergunta() == ["p1"]
+    # A luz cai antes da troca: a segunda tentativa ainda lembra da pergunta.
+    copias.preparar(novo, _banco(novo), ontem, agora=AGORA)
+
+    class LuzCaiu(BaseException):
+        pass
+
+    def cai(*a, **k):
+        raise LuzCaiu
+    monkeypatch.setattr(copias, "_trocar_o_banco", cai)
+    with pytest.raises(LuzCaiu):
+        copias.aplicar_pendente(novo, _banco(novo), agora=AGORA, log=lambda *_: None)
+    monkeypatch.undo()
+    assert copias.aplicar_pendente(novo, _banco(novo), agora=AGORA, log=lambda *_: None)["ok"]
+    assert pergunta() == ["p1"]
+    # O p2 era so uma escolha, e a hora dele nao passou: nao veio.
+    assert _estado_da(novo, "p1") == [("scheduled", None)] and _estado_da(novo, "p2") == []
+    _volta(novo, ontem)
+    assert pergunta() == ["p1"]
+
+    # Respondida, ninguem pergunta de novo.
+    con = sqlite3.connect(_banco(novo))
+    con.execute("UPDATE publications SET status='published' WHERE id='p1'")
+    con.commit()
+    con.close()
+    copias.resolver(novo, ["p1"])
+    assert copias.terminar_conferencia(novo)
+    _volta(novo, ontem)
+    c = copias.conferencia(novo)
+    assert c["pendentes"] == [] and c["de_outra"] is False and c["leu_o_de_agora"] is True
+    assert _estado_da(novo, "p1") == [("published", None)]
+
+
+def test_desfazer_nao_traz_as_perguntas_da_copia_que_nao_se_quis(data, tmp_path):
+    """Escolheu a copia errada, viu a lista dela e desfez. A agenda que volta e a daqui:
+    a conferencia nao pergunta pelos posts da outra, nem eles entram na fila."""
+    novo = str(tmp_path / "novo")
+    os.makedirs(novo)
+    shutil.copyfile(_banco(data), _banco(novo))     # as mesmas contas e projetos
+    publicar(_banco(data), "do-outro", "c1", quando=AGORA - timedelta(hours=2))
+    publicar(_banco(novo), "daqui", "c2", quando=AGORA + timedelta(hours=2))
+    errada = _fazer(data, agora=ONTEM)["caminho"]
+    antes = _fazer(novo, motivo="restaurar", agora=AGORA - timedelta(minutes=1))["caminho"]
+    _volta(novo, errada, antes=os.path.basename(antes))
+    assert [p["id"] for p in copias.conferencia(novo)["pendentes"]] == ["do-outro"]
+    _volta(novo, antes, agora=AGORA + timedelta(minutes=5))
+    c = copias.conferencia(novo)
+    assert c["pendentes"] == [] and c["de_outra"] is False
+    assert consultar(_banco(novo), "SELECT id, status FROM publications") == [
+        ("daqui", "scheduled")]
+
+
+def test_o_banco_que_nao_abriu_continua_sem_saber_na_copia_seguinte(data):
+    """Este computador, com o banco quebrado: o que ele postou depois da copia ninguem
+    sabe, e a segunda copia le um banco bom que tambem nao sabe."""
+    copia = _fazer(data, agora=ONTEM)["caminho"]
+    with open(_banco(data), "wb") as f:
+        f.write(b"isto nao e um banco" * 400)
+    _volta(data, copia)
+    c = copias.conferencia(data)
+    assert c["leu_o_de_agora"] is False and c["de_outra"] is False
+    _volta(data, copia)
+    c = copias.conferencia(data)
+    assert c["leu_o_de_agora"] is False and c["de_outra"] is False
+    assert copias.terminar_conferencia(data)
+    _volta(data, copia)
+    assert copias.conferencia(data)["leu_o_de_agora"] is True
+
+
+@pytest.mark.parametrize("torto", [None, 7, [], {"x": "outra"}, {"desde-2026-12-31-7f3a": 7}])
+def test_a_duvida_torta_no_disco_nao_atrapalha(data, torto):
+    copias.gravar_config(data, {**copias.ler_config(data), "em_duvida": torto})
+    assert copias.em_duvida(data) == {}
+    _volta(data, _fazer(data)["caminho"])
+    assert copias.conferencia(data)["de_outra"] is False
+    assert copias.terminar_conferencia(data) and not copias.ler_config(data).get("em_duvida")
 
 
 @pytest.mark.parametrize("cfg", [{}, {"instalacao": 7, "ja_foi": "desde-2026-12-31-7f3a"},
@@ -1069,6 +1174,71 @@ def test_volta_que_falha_nao_estraga_a_conferencia_que_estava_aberta(data, monke
         PermissionError(13, "em uso")))
     assert not copias.aplicar_pendente(data, _banco(data), agora=AGORA, log=lambda *_: None)["ok"]
     assert copias.conferencia(data) == aberta
+
+
+@pytest.mark.parametrize("quedas", [1, copias.TENTATIVAS_DE_APLICAR])
+def test_a_luz_e_depois_a_falha_nao_levam_a_conferencia_aberta(data, monkeypatch, quedas):
+    """A lista aberta e a do banco que esta valendo, e e ela que segura os posts dele. A
+    segunda volta escreve a dela antes de trocar o banco: a luz cai ali, e no boot
+    seguinte ela desiste. Sem a primeira de volta, o agendador postaria o que ela ainda
+    pergunta."""
+    publicar(_banco(data), "p1", "c1", quando=AGORA - timedelta(hours=2))
+    _volta(data, _fazer(data, agora=ONTEM)["caminho"])
+    aberta = copias.conferencia(data)
+    assert [p["id"] for p in aberta["pendentes"]] == ["p1"]
+    outra = _fazer(data, agora=AGORA + timedelta(hours=1))["caminho"]
+    copias.preparar(data, _banco(data), outra, agora=AGORA + timedelta(hours=2))
+
+    class LuzCaiu(BaseException):
+        pass
+
+    def falha(erro):
+        def _trocar(*a):
+            raise erro
+        return _trocar
+    monkeypatch.setattr(copias, "_trocar_o_banco", falha(LuzCaiu()))
+    for _ in range(quedas):
+        with pytest.raises(LuzCaiu):
+            copias.aplicar_pendente(data, _banco(data), agora=AGORA, log=lambda *_: None)
+    assert copias.conferencia(data)["copia"]["nome"] == os.path.basename(outra)
+    monkeypatch.setattr(copias, "_trocar_o_banco", falha(PermissionError(13, "em uso")))
+    assert not copias.aplicar_pendente(data, _banco(data), agora=AGORA,
+                                       log=lambda *_: None)["ok"]
+    assert copias.conferencia(data) == aberta
+
+
+def test_o_banco_que_ja_trocou_nunca_fica_sem_a_conferencia(data, monkeypatch):
+    """A troca aconteceu, o banco da copia ficou preso na area (um antivirus) e a luz
+    caiu. No boot seguinte ele continua preso: achar que a volta nao entrou apagaria a
+    conferencia, e a agenda da copia sairia toda."""
+    publicar(_banco(data), "p1", "c1", quando=AGORA - timedelta(hours=1))
+    con = sqlite3.connect(_banco(data))
+    copia = _fazer(data, agora=ONTEM)["caminho"]
+    con.execute("UPDATE channels SET name='Depois da copia'")
+    con.commit()
+    con.close()
+    copias.preparar(data, _banco(data), copia, agora=AGORA)
+
+    class LuzCaiu(BaseException):
+        pass
+
+    def cai(*a, **k):
+        raise LuzCaiu
+
+    def preso(*a, **k):
+        raise PermissionError(13, "em uso")
+    apagar = copias._apagar
+    monkeypatch.setattr(copias, "_apagar", lambda c: None if str(c).endswith(
+        copias.BANCO_NO_ZIP) else apagar(c))
+    with monkeypatch.context() as m:
+        m.setattr(copias, "_voltar_arquivos", cai)
+        with pytest.raises(LuzCaiu):
+            copias.aplicar_pendente(data, _banco(data), agora=AGORA, log=lambda *_: None)
+    monkeypatch.setattr(copias.shutil, "copyfile", preso)
+    feito = copias.aplicar_pendente(data, _banco(data), agora=AGORA, log=lambda *_: None)
+    assert consultar(_banco(data), "SELECT name FROM channels") == [("Gatos",)]
+    assert feito["ok"] and copias.pendente(data) is None
+    assert [p["id"] for p in copias.conferencia(data)["pendentes"]] == ["p1"]
 
 
 def test_a_luz_cai_entre_tirar_um_banco_e_por_o_outro(data, monkeypatch):

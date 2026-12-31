@@ -377,7 +377,21 @@ def test_os_projetos_que_faltam_aqui():
     falta = _js(f"m.faltamAqui({json.dumps(projetos)})")
     assert [p["id"] for p in falta["projetos"]] == ["b", "c"]
     assert falta["texto"] == "2 projetos guardados lá não estão neste computador (1 GB)."
+    assert falta["aviso"] is None
     assert _js("m.faltamAqui([])")["texto"] is None
+
+
+@precisa_node
+def test_o_projeto_que_nao_terminou_de_ir_e_dito_antes_de_trazer():
+    def aviso(*incompletos, aqui=False):
+        lista = [{"id": str(i), "aqui": aqui, "incompleto": x} for i, x in enumerate(incompletos)]
+        return _js(f"m.faltamAqui({json.dumps(lista)})")["aviso"]
+    assert aviso(True) == "Ele não terminou de ser guardado: volta com o que chegou lá."
+    assert aviso(True, False) == "1 deles não terminou de ser guardado: volta com o que chegou lá."
+    assert aviso(True, True, False) == (
+        "2 deles não terminaram de ser guardados: voltam com o que chegou lá.")
+    assert aviso(False, False) is None
+    assert aviso(True, aqui=True) is None       # este computador tem o inteiro
 
 
 @precisa_node

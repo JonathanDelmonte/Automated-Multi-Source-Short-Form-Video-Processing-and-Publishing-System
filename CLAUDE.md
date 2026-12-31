@@ -3522,12 +3522,25 @@ autor, que ainda nao chegou):
   "o corte N do projeto X na conta @y", nunca o id**: cancelar e agendar de novo da
   outro id, e casado por id o corte sairia duas vezes. Tabela nova que guarde um FATO
   (algo que ja aconteceu no mundo) precisa entrar ali; a que guarda escolha, nao -- e
-  um teste falha enquanto a tabela nova nao disser qual das duas ela e.
+  um teste falha enquanto a tabela nova nao disser qual das duas ela e. **A agenda que
+  volta ja tem de sair dali sem repeticao** (`_nao_repetir`: o corte que mudou de conta
+  na mesma plataforma): quem recusa o repetido e o `agendar`, e o laco nao pergunta.
 - **Enquanto `data/backup/conferencia.json` existe, nada e postado nem cortado**
   (`_parado_pelo_backup`, no agendador, na automacao e no `receita/rodar`), depois de
   TODA volta e mesmo com a lista vazia: o outro computador pode estar ligado. Laco
   novo que publique ou gaste cota sozinho tem de perguntar tambem. O programa NAO sabe
   o que outro computador postou depois da copia (`de_outra`), e a tela diz isso.
+- **A duvida so acaba quando a pessoa termina a conferencia.** Trocar por outra copia no
+  meio nao responde nada: `em_duvida` (no `backup/config.json`) segura os avisos
+  (`e_de_outra`, `leu_o_de_agora`), e os posts sem resposta entram no banco seguinte e na
+  lista dele (`duvidas`). Sem isso a copia de ontem, que nem conhece o video, devolvia-o
+  a automacao, e ela agendava de novo cortes que podiam ter saido. Desfazer (voltar para
+  a `antes` da conferencia aberta) nao leva as perguntas; o video em duvida fica com o
+  motivo `CONFIRA`, fora da automacao e da caixa de aprovacao.
+- **A conferencia de um banco que esta valendo nunca some.** A volta escreve a dela ANTES
+  da troca, com a que estava aberta dentro (`de_antes`), e quem nao entra a devolve
+  (`_devolver_a_conferencia`). Se entrou ou nao, quem diz e o `RASCUNHO`: a troca e ele
+  mudando de lugar. Apaga-la por engano solta a agenda inteira da copia.
 - **Com uma volta a caminho, o motor so le** (`_mudaria_algo`: todo `/api/*` que nao e
   GET da 409, menos desistir, aquecer e as rotas publicas): o que mudasse iria para um
   banco que esta saindo de cena.
@@ -3547,6 +3560,10 @@ autor, que ainda nao chegou):
 - **Nada alem das copias vai para la sem a pessoa marcar** (`copias_fora.OPCOES`): nem
   segredo (a pasta pode ser a de uma nuvem), nem video. O que ela apaga continua la 30
   dias, e "trazer" nunca escreve por cima de um projeto que existe.
+- **O metadata de um projeto vai PRIMEIRO na primeira vez e por ULTIMO nas seguintes**
+  (`_espelhar`, `_diz_que_e_projeto`), porque o espelho para no meio (video na fila,
+  nuvem desligada): sem ele la, o projeto some da lista de trazer; trocado antes dos
+  arquivos, ele aponta para o que nao chegou. O que nao terminou de ir sai `incompleto`.
 - **So o motor faz e aplica copia**: o `mcp_stdio` sobe ao lado dele com o mesmo
   `DATA_DIR` e poe `CORTES_SEM_BACKUP`. Processo novo que importe o `app` faz o mesmo.
 - **`exigir_dono_da_instalacao`, e nao `exigir_dono`, no que vale para a maquina

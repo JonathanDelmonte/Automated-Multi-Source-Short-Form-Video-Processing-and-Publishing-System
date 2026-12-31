@@ -56,9 +56,9 @@ import sqlite3
 import time
 from typing import Callable, Optional
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, create_engine
 from sqlalchemy.dialects import sqlite as _dialeto_sqlite
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from db_models import Base
@@ -309,3 +309,17 @@ def acertar(caminho: str, log: Callable[[str], None] = print) -> dict:
     finally:
         con.close()
     return feito
+
+
+def atualizar_arquivo(caminho: str, log: Callable[[str], None] = print) -> dict:
+    """Um banco de outra epoca, num arquivo que nao e o do motor, com todas as
+    tabelas e as regras de hoje: a copia de seguranca que vai voltar (7.12).
+
+    E o que o boot faz com o banco do motor (`db_seed.seed`): as tabelas que
+    faltam pelo `create_all`, e as que mudaram por `acertar`."""
+    motor = create_engine(URL.create("sqlite", database=caminho))
+    try:
+        Base.metadata.create_all(motor)
+    finally:
+        motor.dispose()
+    return acertar(caminho, log)

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle, ArrowRight, Bell, Bot, CheckCircle2, Clock, ExternalLink, Gauge, HardDrive, KeyRound,
-  Power, PowerOff, Scissors, ShieldAlert, ShieldCheck, XCircle,
+  AlertTriangle, ArrowRight, Bell, Bot, CheckCircle2, Clock, DatabaseBackup, ExternalLink, Gauge,
+  HardDrive, KeyRound, Power, PowerOff, Scissors, ShieldAlert, ShieldCheck, XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { TOM_DO_TIPO, avisosDoInicio, destinoDoAviso, quandoFoi, situacaoDosAvisos } from '../lib/avisos';
@@ -23,6 +23,7 @@ const ICONE_DO_TIPO = {
   automacao: Bot,
   cota: Gauge,
   disco: HardDrive,
+  backup: DatabaseBackup,
   falhou: XCircle,
   video_parou: AlertTriangle,
   conexao: KeyRound,

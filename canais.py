@@ -446,6 +446,14 @@ async def apagar(canal_id: str) -> Optional[dict]:
 # O projeto e o canal
 # --------------------------------------------------------------------------- #
 
+async def canal_de_cada_projeto() -> tuple:
+    """`({canais deste tenant}, {job_id: canal})`, para acertar a pasta de cada
+    projeto com um banco que voltou no tempo (7.12). Levanta se ele nao responde."""
+    async with db.tenant() as t:
+        return ({c.id for c in await t.all(db_models.Channel)},
+                {l.job_id: l.channel_id for l in await t.all(db_models.ChannelJob)})
+
+
 async def ligar_job(job_id: str, canal_id: Optional[str]) -> bool:
     """Poe (ou tira, com None) o projeto no canal, do lado do banco.
 

@@ -171,6 +171,9 @@ TIPOS = (
          3, "hourglass", "{n} avisos de cota"),
     Tipo("disco", "disco", "O disco deste computador está quase cheio.",
          4, "floppy_disk", "{n} avisos de disco"),
+    Tipo("backup", "backup",
+         "A cópia de segurança falhou, ou o programa está parado esperando você conferir "
+         "uma cópia que voltou.", 4, "package", "{n} avisos do backup"),
     Tipo("desligado", "programa desligado",
          "Um post não saiu porque o programa não estava rodando. Este aviso sai do próprio "
          "ntfy, com o PC desligado.", 5, "sos", "{n} posts perdidos"),

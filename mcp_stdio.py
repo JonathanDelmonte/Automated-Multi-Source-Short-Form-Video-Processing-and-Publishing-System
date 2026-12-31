@@ -31,6 +31,11 @@ import threading
 _PROTOCOL_OUT = sys.stdout
 sys.stdout = sys.stderr
 
+# Este processo sobe ao lado do motor, com o mesmo DATA_DIR. Quem faz a copia de
+# seguranca, e quem troca o banco por uma que volta, e o motor -- e so ele: dois
+# fazendo isso seriam dois mexendo no mesmo arquivo (7.12).
+os.environ["CORTES_SEM_BACKUP"] = "1"
+
 from starlette.requests import Request  # noqa: E402
 
 import app as app_module  # noqa: E402

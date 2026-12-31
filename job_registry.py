@@ -221,6 +221,22 @@ async def registrar_licenca(source_id: Optional[str], origem: Optional[dict]) ->
         return False
 
 
+async def no_banco(job_id: str) -> Optional[dict]:
+    """`{"status", "cortes": quantos}` do projeto, ou None se o banco nao o
+    conhece. **Levanta se o banco nao responde**, ao contrario do resto do modulo:
+    quem pergunta (7.12) registraria de novo o que so nao conseguiu ler."""
+    from sqlalchemy import func as _func, select as _select
+    async with db.tenant() as t:
+        job = await t.get(db_models.Job, job_id)
+        if job is None:
+            return None
+        cortes = (await t.session.execute(
+            _select(_func.count()).select_from(db_models.Clip)
+            .where(db_models.Clip.tenant_id == t.tenant_id)
+            .where(db_models.Clip.job_id == job_id))).scalar()
+        return {"status": job.status, "cortes": int(cortes or 0)}
+
+
 async def registrar_job(job_id: str, source_id: str) -> bool:
     """Cria a linha de `jobs` com o **mesmo id do pipeline**.
 

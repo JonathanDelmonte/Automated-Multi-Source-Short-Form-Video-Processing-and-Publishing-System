@@ -175,6 +175,7 @@ export const TOM_DO_TIPO = {
   automacao: 'atencao',
   cota: 'atencao',
   disco: 'atencao',
+  backup: 'atencao',
   falhou: 'erro',
   video_parou: 'erro',
   conexao: 'erro',

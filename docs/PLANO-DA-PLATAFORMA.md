@@ -76,8 +76,8 @@ Análises          todos os canais lado a lado
 Ferramentas       YouTube Studio (títulos e miniaturas) e o que vier
 Frota             aparelhos (phone farm): os celulares, as contas de cada um,
                   o ensino do app, o que cada um fez
-Configurações     chaves de IA, contas conectadas, uso e limites, agente,
-                  versões, desempenho do PC
+Configurações     chaves de IA, contas conectadas, backup, uso e limites,
+                  agente, versões, desempenho do PC
 Ajuda             primeiros passos e respostas curtas
 ```
 
@@ -1190,6 +1190,99 @@ ntfy no celular dele recebendo o teste e um aviso de verdade; e o vigia —
 desligar o programa antes de um post agendado e ver o aviso chegar. O roteiro
 está no `COMO-EXECUTAR.md`, Passo 20.
 
+### 7.12 — Backup
+
+Projetos, canais, agenda e o que já foi postado moram num computador só. Um disco
+que morre, um Windows formatado ou um canal apagado sem querer levava tudo — e, com
+a automação (7.5) e as séries (7.6), "tudo" passou a ser meses de trabalho. A lista
+"Funções essenciais", logo abaixo, pedia "uma cópia automática".
+
+**Pronto quando:** com o programa aberto, a cópia sai sozinha, sem ninguém
+configurar nada; escolhida uma pasta (a da nuvem ou outro disco), ela vai também
+para lá; e, num computador novo ou depois de um erro, dá para voltar para uma cópia
+**sem que nada seja postado duas vezes**.
+
+**Andamento:**
+
+| Parte | O quê | Situação |
+|---|---|---|
+| 7.12a | motor: a cópia (`copias.py`) — o ZIP, o que entra e o que não entra, quando sai e quantas ficam | feita (31-dez) |
+| 7.12b | motor: voltar para uma cópia — a troca no início do programa, os fatos que não voltam no tempo (`copias_fatos.py`) e a conferência | feita (31-dez) |
+| 7.12c | motor: o segundo lugar (`copias_fora.py`) — a outra pasta, o espelho dos projetos e trazê-los de volta | feita (31-dez) |
+| 7.12d | motor: as telas (`/api/backup*`), o ritmo, os avisos e a pausa dos posts | feita (31-dez) |
+| 7.12e | atalho `backup.bat`, para quem usa o Docker escolher a pasta | feita (31-dez) |
+| 7.12f | painel: Configurações → backup, o aviso em toda tela enquanto a conferência espera, e o lembrete no Início | feita (31-dez) |
+| 7.12g | conferir as telas no computador (1280 px) e no celular (390 px), docs, CI | feita (31-dez) |
+
+**Como a 7.12 ficou, e por quê:**
+
+- **Não há nada a ligar.** A primeira cópia do dia sai assim que o programa abre,
+  outra a cada 6 horas, e uma meia hora depois de cada leva de posts — quanto mais
+  nova a cópia, menos há para lembrar num computador novo. Saem também uma antes de
+  uma versão nova do programa mexer no banco e uma antes de voltar para outra.
+  Ficam as 8 últimas horas, 7 dias, 5 semanas e 6 meses *em que houve cópia*: um PC
+  desligado por um mês não volta apagando as últimas boas.
+- **O que entra**: o banco inteiro (canais, contas, agenda, receitas, estilos, o
+  que já foi postado e as medidas), as imagens dos personagens, as chaves de IA, os
+  aplicativos e as conexões. **Os vídeos não**: são GBs, e deles cuida o segundo
+  lugar. O arquivo é um ZIP comum, com um LEIA-ME dentro.
+- **Banco com defeito não vira cópia.** Antes de guardar, o programa confere o
+  banco; se ele está estragado, a cópia é recusada e chega um aviso — sem isso, as
+  cópias boas iriam sendo trocadas pelas quebradas até não sobrar uma.
+- **O segundo lugar é uma pasta**, a da nuvem (OneDrive, Google Drive, Dropbox) ou
+  outro disco. O programa não fala com a nuvem: grava na pasta, e quem sobe é o
+  programa dela. Sem conta, sem chave e sem custo. **Só se grava onde está a nossa
+  marca** (um arquivo pequeno que o programa põe ao escolher a pasta): um HD
+  desligado muda de letra, e o Docker, quando não consegue chegar numa pasta, põe
+  uma vazia no lugar — sem a marca, o backup iria para lugar nenhum dizendo que
+  está tudo bem.
+- **Três caixas, todas desmarcadas**: as chaves e as conexões, os cortes prontos de
+  cada projeto e os vídeos originais, com o tamanho de cada uma ao lado. O que a
+  pessoa apaga no programa continua lá por 30 dias.
+- **No Docker, a pasta se escolhe pelo `atalhos\backup.bat`**: o programa ali só
+  enxerga o que o Windows entrega a ele. O atalho abre a janela de escolher pasta,
+  reinicia o programa com ela e confere **de dentro do Docker** se a pasta chegou;
+  se não chegou, desfaz e diz. HD externo, pendrive e pasta de rede são recusados
+  ali — com o disco desligado, o Docker não abriria o programa —, e funcionam na
+  versão sem Docker.
+- **Voltar para uma cópia não posta nada de novo.** O banco de ontem acha que os
+  posts de hoje ainda estão na agenda. Por isso, ao voltar, o programa leva para ele
+  o que já aconteceu — os posts que foram ao ar, os projetos do disco, os vídeos que
+  a automação já cortou, a senha de hoje — e **para os posts e a automação até a
+  pessoa conferir** uma lista curta: os posts daquela agenda cuja hora já passou.
+  Cada um é "já saiu", "não saiu" ou "tirar da agenda".
+- **O programa diz o que não tem como saber.** Se a cópia é de outro computador, ele
+  não sabe o que aquele postou depois dela: a tela manda olhar cada conta e fechar o
+  programa no outro, para os dois não postarem a mesma agenda.
+- **Dá para desfazer**: o que havia vira uma cópia antes, e está na mesma lista.
+- **Num computador novo**: instalar o programa, escolher a mesma pasta e clicar em
+  **voltar para a última**; na conferência, trazer os projetos. O que vai para a
+  pasta (as três caixas) se marca de novo: nada daquilo liga sozinho.
+- **Com senha e mais de uma conta, só o dono da instalação vê o backup** — a cópia
+  tem tudo de todas as contas. No caminho apareceu um buraco antigo: a segunda conta
+  podia trocar as chaves de IA e os aplicativos e atualizar o programa, porque ela é
+  dona do espaço dela, e o programa conferia só isso. Agora essas quatro coisas são
+  de quem instalou.
+
+**Onde a 7.12 está (31-dez-2026).** O "pronto quando" roda nos testes: a cópia, a
+retenção e a volta interrompida em cada passo (`tests/test_copias.py`,
+`tests/test_copias_fatos.py`); a outra pasta, com ela sumindo, enchendo e voltando
+(`tests/test_copias_fora.py`); o motor inteiro, até o post que saiu depois da cópia
+não sair de novo (`tests/test_backup_no_motor.py`); as regras do painel no `node`
+contra as do motor (`tests/test_painel_do_backup.py`); e o atalho
+(`tests/test_atalho_do_backup.py`), com os `.bat` de verdade no Windows do GitHub e
+um Docker de mentira. As telas foram conferidas com o motor de verdade: um
+computador "antigo" com canais, agenda e projetos, um "novo" vazio com a mesma
+pasta, e o caminho inteiro entre os dois. Na conferência saíram quatro acertos: um
+"tirar da agenda" marcado antes de os projetos chegarem valia escondido, e
+terminar tiraria 16 posts bons; a agenda dizia que 16 posts continuavam quando os
+16 iam sair; os canais mostravam "0 projetos" depois de os projetos voltarem; e a
+cópia seguinte à volta podia demorar 6 horas — agora sai quando a conferência
+termina. **O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
+Drive) chegando ao Docker — não achei documentação que garanta, e há relatos de
+montagem que falha calada; é por isso que o atalho confere de dentro — e uma volta
+de verdade. O roteiro está no `COMO-EXECUTAR.md`, Passo 21.
+
 ## Funções essenciais que ainda não estavam na lista
 
 | Função | Por quê | Onde entra |
@@ -1208,7 +1301,7 @@ está no `COMO-EXECUTAR.md`, Passo 20.
 | Música e efeitos sem direitos | biblioteca para os vídeos | 7.2 e 7.7 |
 | Modelos de canal | receitas prontas por nicho, para começar um canal rápido | 7.5 |
 | Editor com linha do tempo | ajuste fino antes de postar, no estilo do CapCut | depois da 7.2 |
-| Backup | projetos e banco moram no PC; uma cópia automática | depois da 7.5 |
+| Backup | projetos e banco moram no PC; uma cópia automática | 7.12 (feita em 31-dez-2026) |
 | Teste de título e miniatura | comparar duas versões | depois da 7.4 |
 
 ## Portas que dependem de fora
@@ -1263,6 +1356,8 @@ tem pressa: "a gente vai fazendo aos poucos".
 | Quando testar no PC dele? | **No final**, tudo junto: as etapas seguem sem esperar o teste de cada uma (26-set-2026, ao fechar a 7.3) |
 | Legenda em chinês no vídeo? | **Por enquanto, não**; o texto do post já vai em chinês (1-out-2026, ao fechar a 7.10) |
 | Mais plataformas (o Kwai e outras)? | **Por enquanto, só essas**; o autor vai fazer uma pesquisa de mercado antes de escolher outras (1-out-2026) |
+| A interface, se chegar a versão de um colaborador? | **Fica a atual.** Do que vier, entram só as funções que valerem, uma a uma, dentro desta interface (30-dez-2026) |
+| Trancar a `main` contra envio direto? | **Não.** A `main` continua aberta (31-dez-2026) |
 
 O "canal como centro" virou o ADR-014 em 30-set-2026, com a estrutura de pé (7.1 a
 7.8); o 013 foi para a pesquisa de mídia grátis da 7.7, e o 015 para as
@@ -1275,7 +1370,8 @@ autor ao fim de cada etapa. A qualidade dos cortes (7.2) fica para o fim, e ele
 pode puxá-la antes quando mandar a lista. (Ela entrou por último, em 6-dez-2026,
 com o que o plano já previa; a lista entra quando chegar.) Depois dela veio a
 7.11, em 7-dez-2026: as três funções essenciais que tinham lugar marcado e
-ficaram para trás.
+ficaram para trás. E a 7.12, em 31-dez-2026: o backup, que estava na mesma lista
+"depois da 7.5".
 
 ```
 7.1 estrutura ──┬── 7.3 contas e publicar ──┬── 7.4 análises
@@ -1285,6 +1381,7 @@ ficaram para trás.
                 └── 7.2 qualidade (no fim, ou antes se o autor pedir)
 7.9 frota: depois da 7.3, e por último entre as grandes
 7.11 avisos, saúde e uso: depois da 7.3, da 7.4 e da 7.5
+7.12 backup: depois da 7.5
 ```
 
 Em paralelo, sem depender de nada disto: o teste do ajudante no PC do amigo do
@@ -1450,6 +1547,28 @@ números de uso e limites. Se era outra coisa (a nuvem da 6.3, o Mac/Linux da
 escolha ficou com quem implementou e está explicada na etapa: o ntfy para os
 avisos, por ser grátis, sem conta, e o único que avisa "o PC desligou". O teste
 no PC dele continua sendo o do final, com o Passo 20 do `COMO-EXECUTAR.md`.
+
+**30-dez-2026, a interface:** o autor achava que o Arthur, que tem acesso ao
+repositório, tinha posto funções novas nele, com outra interface.
+- "Eu gostaria de continuar com a interface atual."
+- "Veja se você consegue ver se ele realmente mexeu nesse nosso projeto, no nosso
+  repositório do GitHub (...) Continua sendo o próximo passo da nossa lista?"
+
+A resposta: neste repositório não há nada dele — nenhum commit, branch ou pull
+request de outra pessoa; o último envio era o da 7.11. A interface está intacta, e a
+lista continua a mesma. Se o trabalho existir em outro lugar, o combinado é ele
+chegar numa branch separada (`arthur-novidades`), e o que valer entra função por
+função, dentro da interface de hoje.
+
+**31-dez-2026, a 7.12:** oferecido o bloqueio da `main` (para um envio de outra
+pessoa não trocar a interface sem ninguém ver), a resposta foi "Não, eu quero que
+você continue o trabalho então." A `main` ficou como estava, e a etapa seguinte foi
+lida como o backup: das funções essenciais ainda sem etapa, a que protege todas as
+outras, com o lugar marcado desde setembro. Se era outra, é só dizer. No meio, só o
+limite de uso e "continue de onde parou". Uma escolha ficou com quem implementou e
+está explicada na etapa: depois de voltar para uma cópia, os posts ficam parados
+até a pessoa conferir a lista — postar de novo o que já saiu seria pior que esperar.
+O teste no PC dele continua sendo o do final, com o Passo 21 do `COMO-EXECUTAR.md`.
 
 ## Fontes
 

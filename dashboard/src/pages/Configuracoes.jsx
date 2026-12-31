@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
-import { AppWindow, Bell, Bot, Gauge, Info, KeyRound, Shield, Timer, Users } from 'lucide-react';
+import { AppWindow, Bell, Bot, DatabaseBackup, Gauge, Info, KeyRound, Shield, Timer, Users } from 'lucide-react';
 import AvisosNoCelular from '../components/AvisosNoCelular';
+import Backup from '../components/backup/Backup';
 import CadastroDoAplicativo from '../components/CadastroDoAplicativo';
 import ChavesDeIA from '../components/ChavesDeIA';
 import McpConnectCard from '../components/McpConnectCard';
@@ -25,20 +26,48 @@ const PARTES = [
   { id: 'aplicativos', rotulo: 'aplicativos', icone: AppWindow },
   { id: 'contas', rotulo: 'contas', icone: Users },
   { id: 'avisos', rotulo: 'avisos no celular', icone: Bell },
+  { id: 'backup', rotulo: 'backup', icone: DatabaseBackup },
   { id: 'uso', rotulo: 'uso e limites', icone: Gauge },
   { id: 'desempenho', rotulo: 'desempenho', icone: Timer },
   { id: 'agente', rotulo: 'agente de IA', icone: Bot },
   { id: 'versoes', rotulo: 'versões', icone: Info },
 ];
 
+// Quem chega por um link vê a parte certa mesmo com as de cima ainda carregando:
+// elas crescem depois, e a página acompanha por uns segundos -- ou até a pessoa
+// mexer na rolagem, que aí é dela.
+const ACOMPANHAR_MS = 8000;
+const GESTOS = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+
+function acompanhar(alvo) {
+  const ir = (behavior) => alvo.scrollIntoView({ behavior, block: 'start' });
+  ir('smooth');
+  let primeira = true;                 // a de quando o observador começa a olhar
+  const observador = new ResizeObserver(() => {
+    if (!primeira) ir('auto');
+    primeira = false;
+  });
+  observador.observe(alvo.parentElement);
+  let prazo = null;
+  const parar = () => {
+    clearTimeout(prazo);
+    observador.disconnect();
+    GESTOS.forEach((g) => window.removeEventListener(g, parar));
+  };
+  prazo = setTimeout(parar, ACOMPANHAR_MS);
+  GESTOS.forEach((g) => window.addEventListener(g, parar, { passive: true }));
+  return parar;
+}
+
 export default function Configuracoes({ parte = null }) {
-  const { apiKey, setApiKey } = usePainel();
+  const { apiKey, setApiKey, backup } = usePainel();
+  // A cópia tem tudo de todas as contas da instalação: só o dono a vê.
+  const partes = backup.situacao === 'sem-acesso' ? PARTES.filter((p) => p.id !== 'backup') : PARTES;
 
   // Chegar por `#/configuracoes/contas` leva até a parte; sem ela, o topo.
   useEffect(() => {
-    if (!parte) return;
-    const alvo = document.getElementById(parte);
-    if (alvo) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const alvo = parte && document.getElementById(parte);
+    return alvo ? acompanhar(alvo) : undefined;
   }, [parte]);
 
   return (
@@ -50,7 +79,7 @@ export default function Configuracoes({ parte = null }) {
       </CabecalhoDaPagina>
 
       <nav aria-label="partes das configurações" className="flex flex-wrap gap-1.5">
-        {PARTES.map(({ id, rotulo, icone: Icone }) => (
+        {partes.map(({ id, rotulo, icone: Icone }) => (
           <a
             key={id}
             href={hrefDe(`/configuracoes/${id}`)}
@@ -87,6 +116,13 @@ export default function Configuracoes({ parte = null }) {
       <Secao id="avisos" titulo="avisos no celular" icone={Bell}>
         <AvisosNoCelular />
       </Secao>
+
+      {/* As cópias dos canais e da agenda (7.12), e a volta para uma delas. */}
+      {backup.situacao !== 'sem-acesso' && (
+        <Secao id="backup" titulo="backup" icone={DatabaseBackup}>
+          <Backup />
+        </Secao>
+      )}
 
       <Secao id="uso" titulo="uso e limites" icone={Gauge}>
         <UsoELimites />

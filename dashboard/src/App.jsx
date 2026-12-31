@@ -6,6 +6,8 @@ import {
 import Tranca from './components/Tranca';
 import VoltaDoGoogle from './components/VoltaDoGoogle';
 import AvisoDoMotor from './components/AvisoDoMotor';
+import AvisoDaConferencia from './components/backup/AvisoDaConferencia';
+import VoltandoUmaCopia from './components/backup/VoltandoUmaCopia';
 import AvatarDoCanal from './components/ui/AvatarDoCanal';
 import Modal from './components/ui/Modal';
 import Inicio from './pages/Inicio';
@@ -24,6 +26,7 @@ import { useAuth } from './contexts/AuthContext';
 import { API_BASE_URL } from './config';
 import { URL_DO_INSTALADOR } from './lib/ajudante';
 import { useAquecerTranscricao } from './lib/aquecerTranscricao';
+import { useBackup } from './lib/backupNoMotor';
 import { useListaDeCanais } from './lib/canais';
 import { mandarFuso } from './lib/automacao';
 import { ehVoltaDoGoogle } from './lib/conexoes';
@@ -206,6 +209,10 @@ function App() {
   const keysMissing = configCarregada && !geminiOk;
 
   const canais = useListaDeCanais(sessaoPronta);
+  // Uma cópia que volta (7.12) troca o banco debaixo do painel inteiro, e até a
+  // pessoa conferir nada é postado: é assunto de toda tela, e não só da parte
+  // "backup" das Configurações.
+  const backup = useBackup(sessaoPronta, canais.carregar);
   const painel = useMemo(() => ({
     apiKey,
     setApiKey,
@@ -213,7 +220,8 @@ function App() {
     keysMissing,
     pedirChave: () => setShowKeyModal(true),
     canais,
-  }), [apiKey, geminiNoMotor, keysMissing, canais]);
+    backup,
+  }), [apiKey, geminiNoMotor, keysMissing, canais, backup]);
 
   // A tranca da Fase 4, antes de qualquer outra coisa. Com a auth ligada e sem
   // sessão, o painel inteiro dá lugar à tela de entrada — não adianta desenhar
@@ -455,6 +463,9 @@ function App() {
           {/* O motor atrás do site, com o botão que o atualiza (Docker e ajudante). */}
           <AvisoDoMotor motor={motor} />
 
+          {/* Uma cópia voltou, e nada é postado até a pessoa conferir (7.12). */}
+          {!(ativa === 'configuracoes' && sub === 'backup') && <AvisoDaConferencia backup={backup} />}
+
           <div className="flex-1 overflow-hidden relative">
             {pagina}
           </div>
@@ -499,6 +510,10 @@ function App() {
             </div>
           </nav>
         </main>
+
+        {backup.tela?.voltando && (
+          <VoltandoUmaCopia voltando={backup.tela.voltando} origem={motor?.origem} aoDesistir={backup.aplicar} />
+        )}
 
         {/* Falta a chave de IA: o caminho é colar nas Configurações (ChavesDeIA). */}
         <Modal

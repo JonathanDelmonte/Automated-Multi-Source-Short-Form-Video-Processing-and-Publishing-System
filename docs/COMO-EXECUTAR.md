@@ -1929,6 +1929,99 @@ não chegou, a frase da tela; e um print de **uso e limites** depois do vídeo.
 
 ---
 
+## Passo 21 — Backup: as cópias, a nuvem e voltar para uma delas
+
+Esta atualização não pede reconstruir nada: o `atalhos\atualizar.bat` (ou o
+botão **atualizar agora** do site) basta. No ajudante, ela chega sozinha.
+
+**As cópias já saem sozinhas.** Desde esta versão, com o programa aberto, ele
+guarda várias vezes por dia uma cópia dos canais, das contas, da agenda, das
+receitas e do que já foi postado. A primeira sai segundos depois de ele abrir.
+Para ver: **Configurações → backup**. Os vídeos não entram nela.
+
+**Guarde também em outro lugar.** Até aqui as cópias estão no mesmo disco do
+programa: se ele morrer, elas vão junto. Escolha a pasta da sua nuvem (OneDrive,
+Google Drive, Dropbox) ou outro disco:
+
+- **No Docker** (o seu caso): dois cliques em `atalhos\backup.bat`. Abre uma janela
+  de escolher pasta, o programa reinicia com ela, e o atalho confere se o Docker
+  chegou lá. Para trocar de pasta ou parar, rode o mesmo atalho de novo.
+
+  ```
+  C:\Users\User\Documents\GitHub\Automated-Multi-Source-Short-Form-Video-Processing-and-Publishing-System\atalhos\backup.bat
+  ```
+
+- **No ajudante**: Configurações → backup → **escolher uma pasta**. O programa já
+  sugere as nuvens e os discos que achou.
+
+No Google Drive, abra as Preferências dele e troque "Fazer streaming" por
+**"Espelhar arquivos"**: sem isso o Meu Drive é um disco de mentira, e o Docker não
+chega nele. HD externo, pendrive e pasta de rede só funcionam no ajudante: no
+Docker, com o disco desligado, o programa não abriria.
+
+**O que mais vai para lá** você marca na mesma tela, em **em outro lugar**. Nada
+vem marcado:
+
+| Caixa | O que é | Marcar? |
+|---|---|---|
+| os cortes prontos | os vídeos de cada projeto, com a legenda | sim, se couber: é o que deixa a agenda continuar num computador novo |
+| os vídeos originais | o vídeo inteiro de onde os cortes saíram | só se você costuma refazer cortes no editor; são os maiores |
+| as chaves de IA e as conexões das contas | o que publica nas suas contas | só numa pasta que ninguém mais abre |
+
+**Voltar para uma cópia** (um canal apagado sem querer, por exemplo): em
+Configurações → backup, **voltar para uma cópia** → **voltar para esta**, na linha
+dela. A tela mostra o que há na cópia ao lado do que há agora, e nada muda até o
+botão. Voltam os canais, as contas ligadas a eles, a agenda, as receitas e os
+estilos. Ficam como estão os projetos, os vídeos, o que já foi postado, as chaves e
+a senha. O programa reinicia em menos de um minuto.
+
+**Depois de voltar, nada é postado até você conferir.** Aparece em toda tela "Os
+posts e a automação estão parados", e em Configurações → backup, a lista dos posts
+daquela agenda cuja hora já passou. Para cada um, **já saiu**, **não saiu** ou
+**tirar da agenda**; no fim, **terminar e voltar a postar**. É o que impede o mesmo
+corte de sair duas vezes. Se você se arrepender, o botão **desfazer** está ali.
+
+**Num computador novo** (ou depois de formatar):
+
+1. Instale o Virtu Clips e escolha **a mesma pasta** de antes.
+2. Em Configurações → backup, na parte **trazer de volta**, aparece a instalação
+   antiga: **voltar para a última**.
+3. Feche o programa no computador antigo, se ele ainda estiver em uso: os dois
+   postariam a mesma agenda.
+4. Na conferência, **trazer de volta** traz os projetos, e **terminar e voltar a
+   postar** solta a agenda.
+5. Marque de novo as caixas do que vai para a pasta — e, se as chaves não estavam
+   nela, cole as de IA e conecte as contas.
+
+Sem a pasta, mas com o arquivo `.zip` de uma cópia, o caminho é o mesmo, pelo botão
+**tenho o arquivo de uma cópia**.
+
+O arquivo `.env` em si não vai na cópia; as chaves que ele guarda vão.
+
+### Roteiro de teste (7.12)
+
+1. **A cópia saiu sozinha.** Atualize, espere um minuto e abra Configurações →
+   backup: **neste computador** diz "Última cópia: hoje às …".
+2. **A pasta da nuvem chega ao Docker** — é o que só o seu PC prova. Rode o
+   `atalhos\backup.bat` e escolha a pasta do **OneDrive**. No fim ele diz "Pronto.
+   As copias passam a ir para la tambem, sozinhas", e o painel abre no backup. Em
+   poucos minutos, **em outro lugar** diz "… cópias guardadas lá", e no OneDrive há
+   uma pasta `Virtu Clips` com um `.zip` dentro. Se ele disser "O Docker nao chegou
+   nessa pasta", nada foi mudado: copie o texto da janela e me mande.
+3. **Voltar de verdade, sem risco.** Crie um canal de mentira, "Teste do backup".
+   Clique em **fazer uma cópia agora**. Apague o canal. Volte para a cópia que
+   acabou de fazer: a página recarrega sozinha, o canal está de volta, e a
+   conferência aparece. **terminar e voltar a postar**, e apague o canal de mentira.
+   Se houver posts na agenda, faça isso longe da hora deles.
+4. **O computador reiniciado.** Reinicie o Windows e olhe **em outro lugar** de novo:
+   a pasta tem de continuar lá.
+
+**O que me mandar de volta**: um print de Configurações → backup depois do item 2 e
+outro da conferência no item 3; se o atalho reclamar, o texto da janela preta; e, se
+usar o Google Drive no lugar do OneDrive, diga qual foi.
+
+---
+
 ## Armadilhas, todas vindas do código (ou do Windows)
 
 | Sintoma | Causa | Solução |
@@ -1967,6 +2060,10 @@ não chegou, a frase da tela; e um print de **uso e limites** depois do vídeo.
 | O ensaio diz que o ADBKeyBoard não está instalado | sem ele o motor não digita a legenda com acento e emoji | instalar o ADBKeyBoard no celular (Passo 18); a entrega funciona sem ele |
 | O carregamento não mostra o tempo estimado | este computador tem menos de 3 vídeos medidos do mesmo tipo (a série conta à parte) | processar mais vídeos; a tela diz quantos já foram (Passo 19) |
 | O aviso de teste não chega no celular | o app assinou outro nome (uma letra trocada), ou o Android pôs o ntfy na economia de bateria | confira o nome letra por letra; nas configurações do Android, tire o ntfy da economia de bateria (Passo 20) |
+| O `backup.bat` diz que o Docker não chegou na pasta | a pasta é o disco virtual do Google Drive, ou o Docker Desktop não consegue ler dela | no Google Drive, "Espelhar arquivos"; em qualquer nuvem, escolha uma pasta comum deste computador (Passo 21) |
+| O `backup.bat` recusa o HD externo | com o disco desligado, o Docker não abriria o programa | a pasta de uma nuvem ou outro disco de dentro; o HD externo funciona no ajudante (Passo 21) |
+| "Os posts e a automação estão parados" em toda tela | uma cópia voltou, e falta conferir a lista | Configurações → backup → **terminar e voltar a postar** (Passo 21) |
+| O backup diz que a pasta não estava lá quando o programa abriu | a pasta mudou de nome ou de lugar | se voltou, `atalhos\subir.bat`; se mudou, `atalhos\backup.bat` |
 | `reconstruir.bat` para em `No matching distribution found for mediapipe==0.10.14` | a pasta do projeto é de antes de 6-dez-2026, e o Google apagou essa versão do PyPI | `atualizar.bat` primeiro (ele traz a 0.10.21), depois o `reconstruir.bat` |
 
 ---

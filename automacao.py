@@ -579,6 +579,22 @@ async def em_andamento(recipe_id: str):
         return achados[0] if achados else None
 
 
+async def todos_em_andamento() -> list:
+    """`[{"id", "tenant_id"}]` das candidatas que alguma receita esta cortando, de
+    todos os tenants. Uma copia que voltou pode trazer varias por receita -- as que
+    foram cortadas depois dela (`copias_fatos`) --, e `em_andamento` so ve uma."""
+    async with db.session() as s:
+        linhas = (await s.execute(
+            _select(db_models.Candidate.id, db_models.Candidate.tenant_id)
+            .where(db_models.Candidate.status == "processando"))).all()
+    return [{"id": i, "tenant_id": t} for i, t in linhas]
+
+
+async def candidato(candidato_id: str):
+    async with db.tenant() as t:
+        return await t.get(db_models.Candidate, candidato_id)
+
+
 async def cortados_hoje(recipe_id: str, fuso, agora: Optional[datetime] = None) -> int:
     """Quantos videos esta receita mandou cortar hoje, no dia de quem usa."""
     agora = (agora or _agora()).astimezone(fuso)

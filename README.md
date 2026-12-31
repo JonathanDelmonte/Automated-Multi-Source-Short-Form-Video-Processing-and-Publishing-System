@@ -3,8 +3,10 @@
 Sistema self-hosted que recebe vídeo longo de qualquer origem, gera cortes verticais
 com template de marca fixo e publica por uma camada de drivers intercambiáveis.
 
-**Status:** pré-código. O planejamento está fechado; a Fase 0 é forkar a base e
-colocá-la para rodar.
+**Status:** em uso. O motor roda no computador de quem usa (Docker ou o instalador
+para Windows) e o painel, no site. As Fases 0 a 4 estão completas, e a Fase 7 — a
+plataforma organizada por canal — está em
+[`docs/PLANO-DA-PLATAFORMA.md`](docs/PLANO-DA-PLATAFORMA.md).
 
 ## Restrições travadas
 
@@ -38,7 +40,8 @@ Comece pelo plano de ação.
 | [`docs/PLANO-DE-ACAO.md`](docs/PLANO-DE-ACAO.md) | ordem de execução, fases e critérios de pronto |
 | [`docs/PLANO-TECNICO.md`](docs/PLANO-TECNICO.md) | documento de origem v2 — arquitetura, o *que* e o *porquê* |
 | [`docs/AUDITORIA-VERIFICACAO.md`](docs/AUDITORIA-VERIFICACAO.md) | verificação das premissas do plano, com fontes |
-| [`docs/DECISOES.md`](docs/DECISOES.md) | ADR-001 a 017 — decisões travadas |
+| [`docs/PLANO-DA-PLATAFORMA.md`](docs/PLANO-DA-PLATAFORMA.md) | a Fase 7: canais, criação e automação, e as decisões do autor |
+| [`docs/DECISOES.md`](docs/DECISOES.md) | ADR-001 a 018 — decisões travadas |
 
 ## Stack
 

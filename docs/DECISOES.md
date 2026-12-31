@@ -1211,3 +1211,80 @@ de a escolha ser essa.
 
 **Revisão se:** o ntfy.sh mudar os limites ou deixar de ser gratuito para
 quem só manda; ou outro canal grátis e sem conta passar a agendar mensagem.
+
+---
+
+## ADR-018 — O backup é um arquivo numa pasta sua, e voltar para ele não reposta nada
+
+**Data:** 2026-12-31 · **Status:** aceita (etapa 7.12)
+
+**Contexto.** Tudo o que o programa sabe mora num computador só: o banco (canais,
+contas, a agenda, o que já foi postado, as medidas), as imagens dos personagens,
+as chaves e as conexões. Um disco que morre, um Windows formatado ou um canal
+apagado sem querer levava tudo embora. A lista "Funções essenciais" do plano da
+plataforma pedia "uma cópia automática" desde setembro. O projeto é 100% gratuito
+e cada pessoa roda o motor na própria máquina.
+
+E copiar é a metade fácil. O banco de ontem **acha que os posts de hoje ainda
+estão na agenda**: voltar para ele e deixar o agendador rodar postaria tudo de
+novo, em todas as contas. Um backup que não resolve isso é pior que nenhum,
+porque o dia de usá-lo é o dia ruim.
+
+**Alternativas.**
+
+- **Falar com a nuvem pela API dela** (Drive, OneDrive, Dropbox): projeto no
+  Google Cloud, tela de consentimento e renovação de token para guardar um
+  arquivo da própria pessoa. É a desproporção que o `sources/gdrive.py` já
+  recusou.
+- **Armazenamento de objetos** (S3, R2): conta com cartão e chave, e o fork
+  removeu essa dependência na Fase 0.3.
+- **Uma ferramenta de fora** (rclone, restic): mais um programa a instalar e
+  configurar, e nenhuma sabe o que é um post que já saiu.
+- **Uma pasta.** Quem usa OneDrive, Google Drive ou Dropbox no computador já tem
+  um programa que sobe o que cair numa pasta. Sem conta, sem chave e sem custo —
+  e serve igual para outro disco.
+
+**Decisão.**
+
+1. **A cópia é um ZIP comum, feito sozinho**: a primeira do dia assim que o
+   programa abre, uma a cada 6 horas, uma meia hora depois de cada leva de posts,
+   uma antes de uma versão nova mexer no banco e uma antes de voltar outra. O
+   banco sai pelo backup do próprio SQLite, e **banco com defeito não vira
+   cópia** — a retenção trocaria as boas pelas quebradas. Guardam-se as 8 últimas
+   horas, 7 dias, 5 semanas e 6 meses *que têm cópia*.
+2. **O segundo lugar é uma pasta que a pessoa escolhe**, e só se escreve onde a
+   nossa marca está (`.pasta-do-backup`). Um HD desligado muda de letra, e o
+   Docker, quando não consegue montar uma pasta, põe uma vazia no lugar: sem a
+   marca, o backup iria para lugar nenhum dizendo que está tudo bem.
+3. **Nada além das cópias vai para lá sem a pessoa marcar**: nem as chaves e as
+   conexões (a pasta pode estar numa nuvem), nem os vídeos (são GBs). A cópia
+   baixada pelo navegador vai sempre sem as chaves.
+4. **O que a pessoa apaga continua lá por 30 dias.** Um projeto que sumiu daqui é
+   exatamente o que se quer ter do outro lado.
+5. **Os fatos não voltam no tempo; as escolhas voltam.** Com o banco de agora na
+   mão, o que volta recebe dele o que já aconteceu: os posts que foram ao ar, os
+   projetos no disco, os vídeos que a automação já cortou e a senha de hoje. Um
+   post é "o corte N do projeto X na conta @y", e não um número interno, que muda
+   quando se agenda de novo.
+6. **Depois de toda volta, nada é postado até a pessoa conferir** uma lista curta:
+   os posts daquela agenda cuja hora já passou. Mesmo sem nenhum: se o computador
+   antigo ainda estiver ligado, os dois postariam a mesma agenda. O programa não
+   sabe o que outro computador postou depois da cópia, e diz isso.
+7. **A troca do banco é no boot**, antes de qualquer coisa ler os dados, e repete
+   do ponto certo se a luz cair no meio. O que havia vira uma cópia antes: dá para
+   desfazer pela mesma lista.
+
+**Consequências.** Quem volta para uma cópia responde uma lista antes de o canal
+voltar a postar — é o preço de nunca postar duas vezes. A agenda de *agora* não
+vai para o banco que volta: os cortes feitos depois da cópia precisam ser
+agendados de novo, e a tela diz quais. No Docker, a pasta precisa estar sempre lá
+(o container não sobe com um disco desligado), então HD externo, pendrive e pasta
+de rede só na versão sem Docker. Com Postgres, a cópia leva só os arquivos: o
+banco é trabalho do `pg_dump`. E o segundo lugar guarda o que a nuvem da pessoa
+subir: se o programa da nuvem estiver parado, a cópia não sai do computador.
+
+**Revisão se:** o Docker Desktop passar a recusar pasta de nuvem (não há
+documentação que garanta; o atalho confere de dentro do container a cada escolha);
+o banco crescer a ponto de uma cópia inteira a cada 6 horas pesar; ou alguém
+precisar do programa em dois computadores ao mesmo tempo — isto é uma cópia, e não
+uma sincronização.

@@ -36,6 +36,12 @@ unico que nao usa o Docker.)
                       ainda serve daqui. Para o dia em que um link parar de
                       baixar: ele diz a linha de .env a por, se for o caso.
 
+  backup.bat          a SEGUNDA copia do backup. A de cada dia ja sai sozinha,
+                      neste computador; este escolhe a pasta da nuvem (OneDrive,
+                      Google Drive, Dropbox) ou o outro disco para onde ela
+                      tambem vai. Da para arrastar a pasta para cima dele. Rode
+                      de novo para trocar de pasta ou para parar.
+
   celulares.bat       para a pagina Frota do painel. Liga o adb do Windows (a
                       ferramenta do Google que fala com o celular) e mostra os
                       celulares que ele ve. Se o adb nao estiver instalado,
@@ -46,10 +52,13 @@ unico que nao usa o Docker.)
   _garantir-docker.bat  nao se roda direto. E o pedaco que os outros chamam
                         para abrir o Docker Desktop e esperar o motor subir.
   _modo-gpu.bat         nao se roda direto. Pergunta ao nvidia-smi se ha
-                        placa e escolhe os arquivos do compose. E o UNICO
-                        lugar que decide isso.
+                        placa, ve se a pasta do backup esta la e escolhe os
+                        arquivos do compose. E o UNICO lugar que decide isso.
   _subir.bat            nao se roda direto. O `up` de todos; se o Docker
-                        recusar a placa, sobe em CPU e avisa.
+                        recusar a placa ou a pasta do backup, sobe sem ela e
+                        avisa.
+  _pasta-do-backup.ps1  nao se roda direto. A parte do backup.bat que o cmd
+                        nao sabe fazer: a janela de escolher pasta.
 
 Esta pasta inteira e conveniencia de quem roda no Windows: pode ser apagada
 sem afetar o projeto. O passo a passo completo esta em docs/COMO-EXECUTAR.md.

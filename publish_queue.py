@@ -551,8 +551,10 @@ async def publicar_reservada(pub_id: str, clip_row, account_row,
             "conexao_vencida": vencida}
 
 
-async def _registrar_post(t, pub_id: str, url: Optional[str] = None) -> None:
-    """Grava que a publicacao foi ao ar, agora, com o link se houver.
+async def _registrar_post(t, pub_id: str, url: Optional[str] = None,
+                          quando: Optional[datetime] = None) -> None:
+    """Grava que a publicacao foi ao ar, agora (ou em `quando`), com o link se
+    houver.
 
     Uma linha por publicacao: um segundo "ja publiquei" corrige o link, nao
     cria outro post -- e nao muda a hora, que e o que a trava do agendador le.
@@ -563,7 +565,8 @@ async def _registrar_post(t, pub_id: str, url: Optional[str] = None) -> None:
         if url:
             existentes[0].url = url
         return
-    t.add(db_models.PublicationPost(publication_id=pub_id, url=url or None))
+    hora = {"posted_at": _utc(quando)} if quando is not None else {}
+    t.add(db_models.PublicationPost(publication_id=pub_id, url=url or None, **hora))
 
 
 async def _fechar(pub_id: str, status: str,
@@ -594,7 +597,8 @@ async def _fechar(pub_id: str, status: str,
 
 
 async def marcar_publicado(pub_id: str, remote_id: Optional[str] = None,
-                           url: Optional[str] = None) -> bool:
+                           url: Optional[str] = None,
+                           quando: Optional[datetime] = None) -> bool:
     """O botao "ja publiquei" da fila manual.
 
     O driver `manual` termina em `scheduled` porque nao tem como saber que a
@@ -604,6 +608,10 @@ async def marcar_publicado(pub_id: str, remote_id: Optional[str] = None,
     Desde a 7.3 ele guarda o link do post (`publication_posts`): sem ele, o que
     se posta a mao nunca e medido. Repetir o botao numa linha ja publicada
     corrige o link.
+
+    `quando` e de quem confere uma copia restaurada (7.12): o post saiu na hora
+    da agenda, dias atras, e nao agora -- e a hora de agora faria a trava do
+    agendador segurar o proximo a toa.
     """
     async with db.tenant() as t:
         linha = await t.get(db_models.Publication, pub_id)
@@ -612,7 +620,7 @@ async def marcar_publicado(pub_id: str, remote_id: Optional[str] = None,
         linha.status = "published"
         if remote_id:
             linha.remote_id = remote_id
-        await _registrar_post(t, pub_id, url)
+        await _registrar_post(t, pub_id, url, quando)
         await t.commit()
         return True
 
@@ -1100,6 +1108,37 @@ async def proximas_agendadas(agora: Optional[datetime] = None) -> dict:
                          "handle": handle,
                          "titulo": (rubrica or {}).get("video_title_for_youtube_short")}
     return saida
+
+
+async def agenda_inteira() -> list:
+    """Todo post com hora marcada desta instalacao, do mais cedo ao mais tarde: o
+    que a pessoa confere depois que uma copia volta (7.12). Sessao crua, como
+    `devidas()`: a copia e da instalacao inteira, e nao de um tenant."""
+    from sqlalchemy import select as _select
+    P, A, C = db_models.Publication, db_models.Account, db_models.Clip
+    async with db.session() as s:
+        linhas = (await s.execute(
+            _select(P.id, P.tenant_id, P.scheduled_at, A.platform, A.handle,
+                    C.job_id, C.rubric_json)
+            .join(A, (A.id == P.account_id) & (A.tenant_id == P.tenant_id))
+            .join(C, (C.id == P.clip_id) & (C.tenant_id == P.tenant_id))
+            .where(P.status == "scheduled")
+            .where(P.scheduled_at.is_not(None))
+            .order_by(P.scheduled_at))).all()
+    return [{"id": i, "tenant_id": tenant, "quando": _utc(quando), "plataforma": plataforma,
+             "handle": handle, "job_id": job_id, "corte": (rubrica or {}).get("clip_index"),
+             "titulo": (rubrica or {}).get("video_title_for_youtube_short")}
+            for i, tenant, quando, plataforma, handle, job_id, rubrica in linhas]
+
+
+async def ultimo_post() -> Optional[datetime]:
+    """Quando foi ao ar o post mais recente desta instalacao, de qualquer
+    tenant: a copia de seguranca sai logo depois de um (7.12). None sem nenhum."""
+    from sqlalchemy import func as _func, select as _select
+    async with db.session() as s:
+        quando = (await s.execute(
+            _select(_func.max(db_models.PublicationPost.posted_at)))).scalar()
+    return _utc(quando) if quando else None
 
 
 async def descrever(pub_ids: Iterable[str]) -> dict:

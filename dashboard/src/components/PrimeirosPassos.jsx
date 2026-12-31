@@ -8,7 +8,7 @@ import { hrefDe } from '../lib/rota';
 // sabe -- a chave, os canais, as contas, os projetos --, e não por um
 // "concluído" que a pessoa clica e esquece.
 export default function PrimeirosPassos({ temProjetos = false, aoEsconder = null }) {
-  const { keysMissing, canais } = usePainel();
+  const { keysMissing, canais, backup } = usePainel();
   const semCanais = canais.situacao === 'motor-antigo';
   const primeiro = canais.canais[0];
   const passos = [
@@ -74,6 +74,16 @@ export default function PrimeirosPassos({ temProjetos = false, aoEsconder = null
           </li>
         ))}
       </ol>
+      {/* O computador novo (7.12): refazer canais e agenda à mão seria o que o
+          backup existe para evitar. */}
+      {backup.situacao === 'ok' && canais.canais.length === 0 && (
+        <p className="text-xs text-muted border-t border-rule pt-3" data-ja-usava>
+          Já usava o Virtu Clips em outro computador?{' '}
+          <a href={hrefDe('/configuracoes/backup')} className="text-ink2 underline underline-offset-2">
+            Traga a sua cópia
+          </a>
+        </p>
+      )}
     </section>
   );
 }

@@ -26,9 +26,10 @@ export default function Modal({ isOpen, onClose, title, eyebrow, size = 'md', ch
   return (
     /* Phone: a bottom sheet — anchored to the thumb, edge to edge, and free to
        run taller than a centred dialog whose 4px side margins wasted the only
-       width there was. From sm up it is the centred dialog it always was. */
+       width there was. From sm up it is the centred dialog it always was.
+       `!m-0`: a parent with `space-y-*` pushes the overlay down by its gap. */
     <div
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 animate-fade"
+      className="fixed inset-0 !m-0 z-[100] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 animate-fade"
       onMouseDown={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
       role="dialog"
       aria-modal="true"

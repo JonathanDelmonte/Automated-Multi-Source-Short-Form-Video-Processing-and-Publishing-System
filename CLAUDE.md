@@ -98,7 +98,7 @@ herdado do upstream permanece como esta -- nao traduzir em massa.
 | `docs/PLANO-DA-PLATAFORMA.md` | Fase 7 em diante (aprovado em 26-set-2026): a plataforma organizada por canal -- mapa das telas, modelo de dados, etapas 7.1 a 7.10, as decisoes do autor e o registro das conversas com as palavras dele |
 | `docs/PLANO-TECNICO.md` | documento de origem v2: arquitetura, o *que* e o *porque* |
 | `docs/AUDITORIA-VERIFICACAO.md` | verificacao das premissas do plano, com fontes |
-| `docs/DECISOES.md` | ADR-001 a 017 |
+| `docs/DECISOES.md` | ADR-001 a 018 |
 | `docs/OPORTUNIDADES.md` | o que a ferramenta faz alem do plano, o que o plano preve e ela nao faz, e o que preservar ao trocar o frontend |
 | `docs/MAPA-DOS-ESTAGIOS.md` | onde mora cada estagio 01-07, e o desenho CLI+fila do upstream |
 | `docs/COMO-EXECUTAR.md` | passo a passo para rodar na maquina do autor, com as armadilhas |
@@ -1255,6 +1255,11 @@ portrait clip cannot reproduce the shrink either.
 | GET/PUT | `/api/avisos` | Os avisos no celular (7.11): a configuracao (sem o token), os tipos, os da semana e o vigia; salvar |
 | POST | `/api/avisos/sortear`, `/api/avisos/testar` | Sorteia o topico (o primeiro liga os avisos); manda um aviso de teste agora |
 | GET | `/api/saude` | A saude de cada conta, em codigos (`saude.py`) |
+| GET/POST | `/api/backup`, `/api/backup/agora`, `/api/backup/baixar` | As copias (7.12): a lista e o estado; fazer uma agora; baixar uma (sempre sem as chaves). So o dono da instalacao |
+| PUT/GET | `/api/backup/fora`, `/api/backup/lugares` | O segundo lugar: a pasta e o que vai para la; as nuvens e os discos sugeridos |
+| POST | `/api/backup/conferir`, `/enviar`, `/restaurar`, `/desistir` | Voltar para uma copia: olhar antes, mandar um .zip, voltar (202, e o motor reinicia), desistir |
+| GET/POST | `/api/backup/conferencia` | A lista que solta os posts depois de uma volta |
+| GET/POST | `/api/backup/projetos` | Trazer de volta os projetos guardados no segundo lugar |
 | GET | `/api/uso` | Uso e limites do dia: IAs, cota do YouTube, criacao por IA, avisos e disco |
 | GET | `/api/calibracao` | O que a rubrica do modelo acertou (por canal e plataforma, `?canal=&plataforma=`) |
 | GET | `/api/analises`, `/api/analises/canais`, `/api/analises/hoje` | As análises de um canal (ou de todos, por plataforma), os canais lado a lado e os números do dia |
@@ -3494,6 +3499,71 @@ autor, que ainda nao chegou):
   nao ter sido clicada. `destinoDoAviso` so abre link https e caminho interno
   (`/x`, nunca `//x`). Motor de antes da 7.11 responde 404, e o painel esconde
   os blocos do Inicio e manda atualizar nas Configuracoes.
+
+**O backup** (`copias.py`, `copias_fatos.py`, `copias_fora.py`, `/api/backup*`,
+`atalhos/backup.bat`; etapa 7.12, ADR-018):
+
+- **A copia e o `DATA_DIR` inteiro MENOS uma lista curta** (`copias._FORA`), e nao
+  uma lista do que entra: arquivo novo que alguem criar ali entra sozinho. Se ele
+  for segredo, poe-lo em `_SEGREDOS` (vai em `segredos/`, que a copia baixada e a do
+  segundo lugar nao levam). O banco sai pelo backup do SQLite e passa pelo
+  `integrity_check`: **banco com defeito nunca vira copia**, senao a retencao
+  trocaria as boas pelas quebradas. `BACKUP_HORAS=0` desliga so a automatica.
+- **A retencao conta os dias QUE TEM copia**, nao o calendario (8 horas, 7 dias, 5
+  semanas, 6 meses): um PC desligado por um mes nao volta apagando as ultimas boas.
+- **Restaurar e no BOOT** (`copias.aplicar_pendente`, no topo do `app.py`, antes de
+  chaves, segredo de sessao e banco serem lidos). O endpoint so confere, guarda o
+  que ha agora (motivo `restaurar`) e reinicia. Nao mover para depois de nada que
+  leia o `DATA_DIR`. Interrompido, repete ate 3 boots; o que falha desiste na hora e
+  diz (`restauracao.ok = false`).
+- **Os fatos nao voltam no tempo, as escolhas voltam** (`copias_fatos.conciliar`): do
+  banco de agora vao para o que volta os posts que foram ao ar (com link, medidas e
+  playlist), os projetos, o que a automacao usou, as recusas e a senha. **Um post e
+  "o corte N do projeto X na conta @y", nunca o id**: cancelar e agendar de novo da
+  outro id, e casado por id o corte sairia duas vezes. Tabela nova que guarde um FATO
+  (algo que ja aconteceu no mundo) precisa entrar ali; a que guarda escolha, nao -- e
+  um teste falha enquanto a tabela nova nao disser qual das duas ela e.
+- **Enquanto `data/backup/conferencia.json` existe, nada e postado nem cortado**
+  (`_parado_pelo_backup`, no agendador, na automacao e no `receita/rodar`), depois de
+  TODA volta e mesmo com a lista vazia: o outro computador pode estar ligado. Laco
+  novo que publique ou gaste cota sozinho tem de perguntar tambem. O programa NAO sabe
+  o que outro computador postou depois da copia (`de_outra`), e a tela diz isso.
+- **Com uma volta a caminho, o motor so le** (`_mudaria_algo`: todo `/api/*` que nao e
+  GET da 409, menos desistir, aquecer e as rotas publicas): o que mudasse iria para um
+  banco que esta saindo de cena.
+- **O segundo lugar so recebe onde esta a nossa marca** (`Virtu Clips/
+  .pasta-do-backup`). Dois enganos silenciosos: a letra do HD que saiu vira a de outro
+  disco, e o Docker, sem conseguir montar uma pasta, poe uma VAZIA no lugar. So quem
+  escolhe a pasta cria a marca; nunca recria-la "para consertar".
+- **Nada alem das copias vai para la sem a pessoa marcar** (`copias_fora.OPCOES`): nem
+  segredo (a pasta pode ser a de uma nuvem), nem video. O que ela apaga continua la 30
+  dias, e "trazer" nunca escreve por cima de um projeto que existe.
+- **So o motor faz e aplica copia**: o `mcp_stdio` sobe ao lado dele com o mesmo
+  `DATA_DIR` e poe `CORTES_SEM_BACKUP`. Processo novo que importe o `app` faz o mesmo.
+- **`exigir_dono_da_instalacao`, e nao `exigir_dono`, no que vale para a maquina
+  inteira**: o backup, `POST /api/chaves`, `/api/aplicativos` e
+  `/api/motor/atualizar`. A segunda conta e DONA do tenant dela, entao `exigir_dono`
+  deixava ela trocar as chaves de todos (ate 31-dez-2026).
+- **No Docker a pasta entra por um overlay do compose** que o `_pasta-do-backup.ps1`
+  escreve em `data/backup/docker.yml` (UTF-8 sem BOM; `''` no apostrofo, `$$` no
+  cifrao), e o `_modo-gpu.bat` o poe em TODO `up`, como o da placa -- um atalho sem ele
+  recriaria o backend sem a pasta. **O caminho nunca passa pelo cmd** (pagina de
+  codigo: a pasta com acento viraria outra). So a `Virtu Clips` e montada, nao a nuvem
+  inteira, e o `backup.bat` confere de dentro (`python copias_fora.py`) e desfaz se nao
+  chegou. HD externo, pendrive e rede sao recusados ali: com o disco desligado, o
+  Docker nao sobe o container. O `_subir.bat` cai para sem a pasta se o Docker recusar.
+- **O painel**: `Configuracoes -> backup` (`components/backup/`), as frases em
+  `lib/backup.js` (puro, conferido no `node`: `tests/test_painel_do_backup.py`) e quem
+  fala com o motor em `lib/backupNoMotor.js`. O `useBackup` mora no `App.jsx` porque a
+  volta troca o banco debaixo do painel inteiro: quando ela entra, a pagina RECARREGA
+  (`oQueFazer`), nunca mistura canais de um banco com os do outro. Na conferencia, so
+  valem as respostas de quem esta na tela.
+- **O `Modal` tem `!m-0`**: dentro de um pai com `space-y-*` a margem do Tailwind
+  empurrava o fundo escuro 20 px para baixo. Vale para todo modal.
+- `tests/test_atalho_do_backup.py` roda o `.ps1` com o `pwsh` (Linux) e, so no Windows
+  do CI, os `.bat` de verdade com um `docker` de mentira. `tests/test_copias*.py` cobrem
+  a queda de luz em cada passo da volta, e `tests/test_backup_no_motor.py` o motor
+  inteiro: o post que saiu depois da copia nao sai de novo.
 
 **O painel da 7.1** (`dashboard/src/pages/`, `lib/rota.js`, `lib/painel.js`):
 

@@ -42,7 +42,10 @@ import frota_registro
 import plataformas
 import traducao
 import template as template_doc
+import copias
+import copias_fora
 import db
+import db_acerto
 import db_models
 import db_seed
 import re
@@ -64,6 +67,7 @@ import functools
 import asyncio
 import signal
 import socket
+import contextlib
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from typing import Any, Dict, Optional, List
@@ -82,6 +86,23 @@ import conexoes
 import vault
 
 load_dotenv()
+
+# A copia de seguranca que a pessoa mandou voltar (7.12) entra AQUI, antes de
+# qualquer coisa ler o DATA_DIR: as chaves (logo abaixo), a senha das sessoes e o
+# banco sao lidos uma vez so, e trocar um arquivo que o motor ja abriu e o que o
+# Windows recusa. Sem nada preparado, e um `isdir` e pronto. O MCP por stdio roda
+# esta mesma app ao lado do motor, e nao mexe nisto.
+if not os.environ.get("CORTES_SEM_BACKUP"):
+    copias.aplicar_pendente(
+        db.data_dir(), db_acerto.caminho_do_banco(db.database_url()),
+        # O que esta maquina ja tem pelo `.env` nao vem da copia: colado no
+        # `chaves.json`, passaria por cima do `.env` para sempre.
+        dispensar={
+            "chaves.json": {v for v in chaves_ia.VARIAVEIS
+                            if (os.environ.get(v) or "").strip()},
+            "aplicativos.json": {p for p, campos in aplicativos.PLATAFORMAS.items()
+                                 if all((os.environ.get(v) or "").strip()
+                                        for v in campos.values())}})
 
 # As chaves de IA coladas nas Configuracoes do site, por cima das do .env (ver
 # chaves_ia.py). Logo depois do .env, antes de qualquer outra coisa ler o
@@ -773,7 +794,9 @@ def _recover_jobs_from_disk():
         return
     for job_id in entries:
         job_path = os.path.join(OUTPUT_DIR, job_id)
-        if not os.path.isdir(job_path) or job_id in jobs:
+        # Com ponto na frente nao e projeto: e um que ainda esta voltando do
+        # segundo lugar do backup (7.12), com metade dos arquivos.
+        if job_id.startswith(".") or not os.path.isdir(job_path) or job_id in jobs:
             continue
         json_files = glob.glob(os.path.join(job_path, "*_metadata.json"))
         if not json_files:
@@ -2098,6 +2121,9 @@ def _purge_local_jobs_for_user(user_id) -> int:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if _faz_backup():
+        # Um "trazer" que o programa nao terminou (7.12), antes da lista.
+        copias_fora.limpar_provisorias(OUTPUT_DIR)
     # Rehydrate finished jobs from disk before serving (survives restarts).
     _recover_jobs_from_disk()
     # Re-enqueue jobs that were mid-processing when we stopped (redeploy). Their
@@ -2122,11 +2148,16 @@ async def lifespan(app: FastAPI):
     # **Falha aberto**: um banco quebrado nao pode impedir o resto da API de
     # subir, porque o pipeline inteiro ainda funciona sem ele. Quem for usar
     # templates recebe um 503 que diz o que rodar.
+    if _faz_backup():
+        await _copiar_antes_da_versao_nova()
     try:
         await db_seed.seed()
     except Exception as e:
         print(f"⚠️ Banco nao inicializado ({e}); a aba de templates vai pedir "
               f"`python db_seed.py`. O resto da API nao depende dele.")
+    if _faz_backup():
+        await _depois_da_volta()
+        asyncio.create_task(_laco_do_backup())
 
     # Start worker and cleanup
     worker_task = asyncio.create_task(process_queue())
@@ -2685,6 +2716,9 @@ async def get_config():
                       "progresso": True,
                       # `emojis` no `/api/process` e no `/api/subtitle`.
                       "emojis": True},
+        # Este motor faz a copia de seguranca (7.12). Um anterior responde 404 no
+        # `/api/backup`, e a tela diz para atualizar.
+        "backup": True,
     }
 
 
@@ -2708,7 +2742,7 @@ async def trocar_chaves(request: Request):
     """
     _exigir_json(request)
     if await _auth_ativa():
-        await exigir_dono(request)
+        await exigir_dono_da_instalacao(request)
     try:
         corpo = await request.json()
     except ValueError:
@@ -2766,14 +2800,16 @@ def _sinal_ao_processo_1() -> None:
               f"na pasta do projeto.", flush=True)
 
 
-def _reiniciar_o_container() -> None:
+def _reiniciar_o_container(
+        motivo: str = "Motor atualizado pelo site: reiniciando para valer o codigo novo."
+) -> None:
     """Pede ao processo 1 (o uvicorn do compose, ver
     `atualizar_motor.subiu_pelo_compose`) que pare. O `restart: unless-stopped`
     sobe o container de novo, com o codigo novo. Um segundo de folga para a
     resposta chegar ao navegador antes."""
     global _reinicio_pedido
     _reinicio_pedido = True
-    print("🔄 Motor atualizado pelo site: reiniciando para valer o codigo novo.", flush=True)
+    print(f"🔄 {motivo}", flush=True)
     asyncio.get_running_loop().call_later(1.0, _sinal_ao_processo_1)
 
 
@@ -2806,7 +2842,7 @@ async def atualizar_o_motor(request: Request):
     _exigir_json(request)
     # O motor e um so para todas as contas da instalacao: reinicia-lo e do dono.
     if await _auth_ativa():
-        await exigir_dono(request)
+        await exigir_dono_da_instalacao(request)
 
     origem = _MOTOR.get("origem")
     if origem == "ajudante":
@@ -4056,6 +4092,7 @@ async def delete_job(job_id: str, request: Request):
         sobrou = await asyncio.to_thread(_apagar_pasta_do_job, job_id)
         jobs.pop(job_id, None)
         _recusar_se_sobrou(job_id, sobrou)
+        await asyncio.to_thread(_anotar_projeto_apagado, job_id)
         await job_registry.apagar_job(job_id)
         return {"deleted": True}
     await _assert_job_owner(request, job)
@@ -4072,6 +4109,7 @@ async def delete_job(job_id: str, request: Request):
     # espera entre as tentativas.
     sobrou = await asyncio.to_thread(_apagar_pasta_do_job, job_id)
     _recusar_se_sobrou(job_id, sobrou)
+    await asyncio.to_thread(_anotar_projeto_apagado, job_id)
     # O registro no banco so sai depois dos arquivos: se o disco recusou, o
     # projeto ainda existe e a pessoa vai tentar de novo.
     await job_registry.apagar_job(job_id)
@@ -7042,6 +7080,8 @@ async def _uma_volta_do_agendador(agora: Optional[datetime] = None) -> dict:
               "para nao sairem juntas.")
 
     for pendente in sair_agora + [p for p in restantes if p["id"] in triagem.agora]:
+        if _voltando_uma_copia():
+            break           # o banco vai ser trocado (7.12): nada mais sai dele
         try:
             if not await publish_queue.reservar(pendente["id"], agora):
                 continue        # a outra instancia pegou primeiro
@@ -7157,6 +7197,11 @@ async def _laco_do_agendador():
     while True:
         await asyncio.sleep(INTERVALO_DO_AGENDADOR)
         if _draining:
+            continue
+        if _parado_pelo_backup():
+            # Uma copia voltou e a pessoa ainda nao conferiu (7.12): nada sai. O
+            # vigia tambem para -- o post segurado de proposito nao se perdeu.
+            await _vigiar_os_posts(parado=True)
             continue
         await _uma_volta_do_agendador()
         # A playlist de cada serie (7.6), depois dos posts: a parte que acabou
@@ -7644,18 +7689,19 @@ def _olhar_o_disco(agora: Optional[datetime] = None) -> Optional[float]:
     return livre
 
 
-async def _vigiar_os_posts(agora: Optional[datetime] = None) -> dict:
+async def _vigiar_os_posts(agora: Optional[datetime] = None, parado: bool = False) -> dict:
     """O vigia do post perdido (7.11): para cada tenant que configurou os
     avisos, deixa agendado no ntfy o aviso do proximo post agendado -- que so
     chega ao celular se o motor nao estiver rodando para substitui-lo. A regra
-    esta em `avisos.vigiar`; aqui, o alvo de cada um. Devolve
-    `{tenant: o que aconteceu}`. Nunca levanta."""
+    esta em `avisos.vigiar`; aqui, o alvo de cada um. `parado` e sem alvo: o que
+    estava agendado la e cancelado. Devolve `{tenant: o que aconteceu}`. Nunca
+    levanta."""
     feito: dict = {}
     try:
         configurados = await asyncio.to_thread(avisos.tenants)
         if not configurados:
             return feito
-        proximos = await publish_queue.proximas_agendadas(agora)
+        proximos = {} if parado else await publish_queue.proximas_agendadas(agora)
     except Exception as e:  # noqa: BLE001
         print(f"⚠️  Vigia dos avisos: nao consegui ler a agenda ({e})")
         return feito
@@ -7922,6 +7968,1061 @@ async def agendar_cortes(req: AgendarIn, request: Request):
     return {"resultados": resultados, "agendados": agendados,
             "agenda": {**scheduler.descricao(primeira),
                        "fuso": fuso_de_quem_usa.descricao(db.tenant_atual())}}
+
+
+# --- O backup (7.12) --------------------------------------------------------------
+# A copia de seguranca, a volta dela e o segundo lugar. As regras moram em
+# `copias.py` (o ZIP, a retencao, a troca do banco no boot), `copias_fatos.py` (o
+# que nao volta no tempo) e `copias_fora.py` (a outra pasta e o espelho dos
+# projetos). Aqui esta o que precisa do motor: o laco, a pausa dos posts depois de
+# uma volta, o reinicio e as telas.
+
+def _horas_do_backup(texto: Optional[str]) -> float:
+    """De quantas em quantas horas; 0 desliga a automatica (o botao continua)."""
+    try:
+        horas = float(texto) if (texto or "").strip() else 6.0
+    except ValueError:
+        return 6.0
+    return horas if horas >= 0 else 6.0
+
+
+#: Com o programa aberto o dia inteiro; a primeira do dia sai assim que ele abre.
+BACKUP_HORAS = _horas_do_backup(os.environ.get("BACKUP_HORAS"))
+INTERVALO_DO_BACKUP = int(os.environ.get("BACKUP_TICK_SECONDS", "300"))
+#: Cedo de proposito: quem abre o programa dez minutos por dia tambem precisa da
+#: copia do dia.
+ATRASO_INICIAL_DO_BACKUP = int(os.environ.get("BACKUP_FIRST_TICK_SECONDS", "20"))
+#: Quanto o boot espera pela copia de antes de uma versao nova.
+PRAZO_DA_COPIA_DO_BOOT_S = 60
+#: De quanto em quanto tempo o segundo lugar e visitado sem novidade nenhuma.
+INTERVALO_DO_SEGUNDO_LUGAR = timedelta(hours=1)
+#: O espelho para quando um video comeca. Um computador que corta o dia inteiro
+#: nunca o deixaria andar: passado este tempo parado, ele segue junto.
+PACIENCIA_DO_ESPELHO = timedelta(hours=6)
+#: Um HD externo passa dias desligado: so depois disto vira aviso.
+DIAS_SEM_O_SEGUNDO_LUGAR = timedelta(days=3)
+#: Com os posts parados esperando a conferencia, quando lembrar.
+LEMBRAR_DA_CONFERENCIA = timedelta(hours=6)
+#: Uma unidade de rede desligada prende o Windows por mais de trinta segundos.
+PRAZO_DO_LUGAR_S = 4
+
+#: As frases que saem do motor inteiras, e nao em codigo: quem as recebe e
+#: qualquer botao do painel, que mostra o `detail`.
+VOLTANDO_UMA_COPIA = ("Uma cópia de segurança está voltando, e o que mudar agora se perderia. "
+                      "Espere o programa abrir de novo.")
+PARADO_PELO_BACKUP = ("Os posts e a automação estão parados: uma cópia de segurança voltou, e "
+                      "falta você conferir. Está em Configurações, na parte Backup.")
+
+#: A copia que esta voltando, do pedido ate o reinicio. `etapa`: None |
+#: "guardando" | "reiniciando" | "esperando" (a pessoa fechar e abrir o programa).
+_volta_do_backup: dict = {"etapa": None, "copia": None}
+#: O laco e o que ele esta fazendo agora. Em memoria: o que precisa durar esta no
+#: `estado.json` do `copias.py`.
+_backup: dict = {"evento": None, "fazendo": False}
+_segundo_lugar: dict = {"tarefa": None, "parar": False, "pedida": False, "feitos": 0,
+                        "total": 0, "parado_desde": None, "olhando": None, "raiz": None}
+_trazendo: dict = {"tarefa": None, "instalacao": None, "feitos": 0, "total": 0,
+                   "resultado": None}
+_tamanho_do_espelho: dict = {"quando": None, "valor": None}
+
+
+def _faz_backup() -> bool:
+    return not os.environ.get("CORTES_SEM_BACKUP")
+
+
+def _banco_em_disco() -> Optional[str]:
+    """O arquivo do banco, ou None num Postgres -- que tem o backup dele, e de quem
+    a copia leva so os arquivos."""
+    return db_acerto.caminho_do_banco(db.database_url())
+
+
+def _voltando_uma_copia() -> bool:
+    return _volta_do_backup["etapa"] is not None
+
+
+def _parado_pelo_backup() -> bool:
+    """Se os posts e a automacao estao parados: uma copia esta voltando, ou voltou
+    e a pessoa ainda nao disse o que foi ao ar depois dela."""
+    return _voltando_uma_copia() or copias.em_conferencia(db.data_dir())
+
+
+#: O que ainda passa enquanto uma copia volta: desistir dela, e o sinal que segura o
+#: whisper na placa, que nao grava nada.
+_PASSA_DURANTE_A_VOLTA = ("/api/backup/desistir", "/api/asr/aquecer")
+
+
+def _mudaria_algo(request: Request) -> bool:
+    return (request.method not in ("GET", "HEAD", "OPTIONS")
+            and request.url.path not in _PASSA_DURANTE_A_VOLTA)
+
+
+async def _so_o_dono(request: Request) -> None:
+    """A copia tem tudo de todas as contas da instalacao."""
+    if await _auth_ativa():
+        await exigir_dono_da_instalacao(request)
+
+
+def _recusa_do_backup(codigo: str, status: int = 422, **extra) -> JSONResponse:
+    """O painel escreve a frase; daqui sai o codigo."""
+    return JSONResponse(status_code=status, content={"detail": {"erro": codigo, **extra}})
+
+
+# As copias ..........................................................................
+
+def _segredos_do_motor() -> dict:
+    """As chaves e os aplicativos que o motor TEM, venham do site ou do `.env`: o
+    `.env` mora na pasta do codigo, e sumiria com o disco sem estar em copia
+    nenhuma."""
+    return {
+        "chaves.json": {v: CHAVES.valor(v) for v in chaves_ia.VARIAVEIS if CHAVES.valor(v)},
+        "aplicativos.json": {p: APLICATIVOS.credenciais(p) for p in aplicativos.PLATAFORMAS
+                             if APLICATIVOS.credenciais(p)},
+    }
+
+
+def _opcoes_da_copia() -> dict:
+    return {"tz": fuso_de_quem_usa.tz_do_tenant(db.SELF_HOST_TENANT_ID),
+            "versao": _MOTOR.get("versao"), "segredos_extras": _segredos_do_motor(),
+            "travas": (avisos._trava,)}
+
+
+def _fazer_copia(motivo: str) -> dict:
+    """Uma copia, com a retencao e o estado para a tela. Levanta `CopiaFalhou`.
+    Sincrono: o servidor chama numa thread."""
+    dados = db.data_dir()
+    _backup["fazendo"] = True
+    try:
+        feita = copias.fazer(dados, _banco_em_disco(), motivo=motivo, **_opcoes_da_copia())
+        copias.podar(copias.pasta_das_copias(dados))
+        copias.mudar_estado(dados, erro=None, ultima={
+            "nome": feita["nome"], "bytes": feita["bytes"],
+            "feita_em": feita["manifesto"]["feita_em"]})
+        return feita
+    except copias.CopiaFalhou as e:
+        antes = copias.ler_estado(dados).get("erro") or {}
+        print(f"⚠️  Backup: a copia nao saiu ({e}).")
+        with contextlib.suppress(OSError):       # o disco cheio tambem recusa este
+            copias.mudar_estado(dados, erro={
+                "quando": copias._iso(copias._agora()), "codigo": e.codigo,
+                "vezes": int(antes.get("vezes") or 0) + 1})
+        raise
+    finally:
+        _backup["fazendo"] = False
+
+
+#: O que fazer quando a copia nao sai, na frase que chega ao celular.
+_FRASE_DA_COPIA_QUE_FALHOU = {
+    "banco_quebrado": ("O banco do programa está com defeito. As cópias de antes continuam "
+                       "boas: volte para uma delas em Configurações, na parte Backup."),
+    "sem_espaco": "Não há espaço no disco. Libere espaço, e o programa tenta de novo sozinho.",
+    "gravar": "Não deu para gravar a cópia no disco. O programa tenta de novo sozinho.",
+}
+
+
+def _aviso_do_backup(titulo: str, texto: str, chave: str, intervalo: timedelta) -> None:
+    # A copia e da instalacao inteira: quem cuida dela e o dono.
+    _avisar("backup", titulo, texto, linha=titulo, painel="/configuracoes/backup",
+            chave=f"backup:{chave}", intervalo=intervalo, tenant_id=db.SELF_HOST_TENANT_ID)
+
+
+def _avisar_que_falhou(codigo: str) -> None:
+    """Na segunda falha seguida, porque uma so passa sozinha -- menos o banco com
+    defeito, que nao passa."""
+    vezes = int((copias.ler_estado(db.data_dir()).get("erro") or {}).get("vezes") or 1)
+    if codigo == "banco_quebrado" or vezes >= 2:
+        _aviso_do_backup("A cópia de segurança não saiu",
+                         _FRASE_DA_COPIA_QUE_FALHOU.get(codigo, ""), "copia",
+                         timedelta(hours=24))
+
+
+async def _copiar_antes_da_versao_nova() -> None:
+    """No primeiro boot de cada versao, uma copia ANTES de ela mexer nas tabelas
+    (`db_acerto`). Nunca impede o boot, e nao espera alem do prazo."""
+    dados, versao = db.data_dir(), _MOTOR.get("versao")
+    try:
+        if not versao or copias.ler_estado(dados).get("versao") == versao:
+            return
+        banco = _banco_em_disco()
+        if banco and os.path.exists(banco):
+            await asyncio.wait_for(asyncio.to_thread(functools.partial(
+                copias.fazer, dados, banco, motivo="versao", **_opcoes_da_copia())),
+                PRAZO_DA_COPIA_DO_BOOT_S)
+        copias.mudar_estado(dados, versao=versao)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: a copia de antes da versao {versao} nao saiu "
+              f"({type(e).__name__}: {e}).")
+
+
+# Depois de uma volta ................................................................
+
+async def _registrar_projetos_que_faltam(ids: Optional[set] = None) -> list:
+    """Os projetos que estao no disco e o banco nao conhece: os feitos depois da
+    copia que voltou, ou trazidos do segundo lugar. Sem a linha, o corte nao pode
+    ir para a agenda. Devolve os ids dos novos. Levanta se o banco nao responde."""
+    _recover_jobs_from_disk()
+    novos = []
+    for job_id, job in list(jobs.items()):
+        if not _JOB_ID_RE.match(job_id) or (ids is not None and job_id not in ids):
+            continue
+        ficha = db.usar_tenant(job.get("tenant_id") or db.SELF_HOST_TENANT_ID)
+        try:
+            visto = await job_registry.no_banco(job_id)
+            if visto is None:
+                pasta = job.get("output_dir") or os.path.join(OUTPUT_DIR, job_id)
+                origem = licencas.ler_origem(pasta)
+                url = (origem or {}).get("url") or _job_source_url(job)
+                adapter = ("ia" if _e_criacao(job_id) else "compilacao"
+                           if _e_compilacao(job_id) else job_registry.adapter_de(url))
+                fonte = await job_registry.registrar_fonte(
+                    adapter=adapter, entrada=(url or (origem or {}).get("title")
+                                              or os.path.basename(_locate_source(job_id) or "")
+                                              or adapter)[:500])
+                if not (fonte and await job_registry.registrar_job(job_id, fonte)):
+                    continue
+                if origem:
+                    await job_registry.registrar_licenca(fonte, origem)
+                novos.append(job_id)
+            terminou = job.get("status") not in ("queued", "processing")
+            tem_corte = bool((job.get("result") or {}).get("clips"))
+            if terminou and (visto is None or visto["status"] in ("queued", "running")
+                             or (tem_corte and not visto["cortes"])):
+                await _fechar_job_no_banco(job_id)
+        finally:
+            db.restaurar_tenant(ficha)
+    if novos:
+        print(f"🗃️  Backup: {len(novos)} projeto(s) do disco ganharam registro no banco.")
+    return novos
+
+
+async def _acertar_os_canais(ids: Optional[set] = None) -> int:
+    """O canal de cada projeto, quando a pasta dele e o banco discordam.
+
+    Apagar um canal tira o canal da PASTA dos projetos dele, e e da pasta que a
+    lista le: sem isto, o canal voltaria da copia sem nenhum projeto. A pasta
+    vence enquanto aponta para um canal que existe -- o projeto nao voltou no
+    tempo; senao, vale o que o banco diz. Devolve quantas pastas mudaram."""
+    por_tenant: dict = {}
+    mudaram = 0
+    for job_id, job in list(jobs.items()):
+        if not _JOB_ID_RE.match(job_id) or (ids is not None and job_id not in ids):
+            continue
+        tenant = job.get("tenant_id") or db.SELF_HOST_TENANT_ID
+        ficha = db.usar_tenant(tenant)
+        try:
+            if tenant not in por_tenant:
+                por_tenant[tenant] = await canais.canal_de_cada_projeto()
+            existem, no_banco = por_tenant[tenant]
+            pasta = job.get("output_dir") or os.path.join(OUTPUT_DIR, job_id)
+            da_pasta, do_banco = _canal_do_disco(pasta), no_banco.get(job_id)
+            if da_pasta in existem:
+                if do_banco != da_pasta:
+                    await canais.ligar_job(job_id, da_pasta)
+            elif da_pasta != do_banco:
+                # A lista ordena pela data da pasta, e gravar nela a mudaria.
+                data = os.stat(pasta)
+                if _gravar_canal_do_job(pasta, do_banco):
+                    os.utime(pasta, ns=(data.st_atime_ns, data.st_mtime_ns))
+                    job["channel_id"] = do_banco
+                    mudaram += 1
+        finally:
+            db.restaurar_tenant(ficha)
+    return mudaram
+
+
+async def _depois_da_volta() -> None:
+    """No boot de uma copia que voltou, com o banco dela ja no lugar. Uma vez; o que
+    falhar fica para o boot seguinte."""
+    dados = db.data_dir()
+    conferencia = await asyncio.to_thread(copias.conferencia, dados)
+    if not (conferencia or {}).get("registrar"):
+        return
+    try:
+        novos = await _registrar_projetos_que_faltam()
+        await _acertar_os_canais()
+        copias.mudar_conferencia(dados, registrar=False, projetos=list(dict.fromkeys(
+            [*(conferencia.get("projetos") or []), *novos])))
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: os projetos do disco nao foram acertados com o banco que "
+              f"voltou ({type(e).__name__}: {e}); o proximo boot tenta de novo.")
+
+
+def _anotar_projeto_apagado(job_id: str) -> None:
+    """O segundo lugar guarda por mais 30 dias o projeto que a pessoa apagou aqui.
+    Nunca levanta: o projeto ja saiu."""
+    try:
+        dados = db.data_dir()
+        if copias_fora.onde(dados)["raiz"]:
+            copias_fora.anotar_apagado(dados, job_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: nao anotei que o projeto {job_id} foi apagado ({e}).")
+
+
+# O segundo lugar ....................................................................
+
+def _jobs_vivos() -> list:
+    return [i for i, j in list(jobs.items()) if j.get("status") in ("queued", "processing")]
+
+
+def _projetos_para_o_espelho() -> list:
+    """Do mais novo ao mais velho: e o que faria mais falta."""
+    lista = []
+    for job_id, job in list(jobs.items()):
+        try:
+            resumo = _resumo_do_job(job_id, job)
+        except Exception:  # noqa: BLE001 -- um projeto estranho vai sem titulo
+            resumo = {}
+        lista.append({"id": job_id, "titulo": resumo.get("title"),
+                      "criado_em": resumo.get("created_at") or 0})
+    lista.sort(key=lambda p: p["criado_em"], reverse=True)
+    return lista
+
+
+def _espelho_espera() -> bool:
+    """Se o espelho deve parar agora: o disco e do video que comecou."""
+    if _draining or _segundo_lugar["parar"] or _voltando_uma_copia():
+        return True
+    if not _jobs_vivos():
+        return False
+    desde = _segundo_lugar["parado_desde"]
+    agora = datetime.now(timezone.utc)
+    if desde is None:
+        _segundo_lugar["parado_desde"] = agora
+        return True
+    return agora - desde < PACIENCIA_DO_ESPELHO
+
+
+async def _rodar_o_segundo_lugar(so_copias: bool = False) -> dict:
+    estado = await asyncio.to_thread(functools.partial(
+        copias_fora.rodada, db.data_dir(), OUTPUT_DIR, UPLOAD_DIR, _projetos_para_o_espelho,
+        vivos=_jobs_vivos, parar=_espelho_espera, so_copias=so_copias,
+        avancar=lambda feitos, total: _segundo_lugar.update(feitos=feitos, total=total)))
+    if not so_copias and estado.get("espelho", {}).get("situacao") != "pausado":
+        _segundo_lugar["parado_desde"] = None
+    _avisar_do_segundo_lugar(copias.ler_estado(db.data_dir()).get("fora") or {})
+    return estado
+
+
+async def _volta_do_segundo_lugar() -> None:
+    """Uma volta inteira, na tarefa dela: a primeira leva horas."""
+    _segundo_lugar.update(parar=False, pedida=False, feitos=0, total=0)
+    try:
+        await _rodar_o_segundo_lugar()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: a volta do segundo lugar parou ({type(e).__name__}: {e}).")
+    finally:
+        _segundo_lugar["tarefa"] = None
+        if _segundo_lugar["pedida"]:
+            _acordar_o_backup()
+
+
+def _espelhando() -> bool:
+    tarefa = _segundo_lugar["tarefa"]
+    return tarefa is not None and not tarefa.done()
+
+
+def _hora_do_segundo_lugar(estado: dict, mostrar: str, agora: datetime) -> bool:
+    """Se esta na hora de visitar o segundo lugar sem que nada tenha acontecido."""
+    fora = estado.get("fora") or {}
+    quando = copias._de_iso(fora.get("quando"))
+    if fora.get("mostrar") != mostrar or quando is None:
+        return True
+    # O HD que alguem religou, ou o espelho que cedeu a vez a um video: ja.
+    if (fora.get("situacao") in ("sumiu", "sem_marca")
+            or (fora.get("espelho") or {}).get("situacao") == "pausado"):
+        return True
+    return not timedelta(0) <= agora - quando < INTERVALO_DO_SEGUNDO_LUGAR
+
+
+async def _cuidar_do_segundo_lugar(copia_nova: bool, agora: datetime) -> None:
+    dados = db.data_dir()
+    lugar = copias_fora.onde(dados)
+    estado = copias.ler_estado(dados)
+    if lugar["raiz"] is None:
+        if estado.get("fora"):
+            copias.mudar_estado(dados, fora=None)
+        _segundo_lugar["pedida"] = False
+        return
+    if _espelhando():
+        if copia_nova:
+            await _rodar_o_segundo_lugar(so_copias=True)
+        return
+    if copia_nova or _segundo_lugar["pedida"] or _hora_do_segundo_lugar(
+            estado, lugar["mostrar"], agora):
+        _segundo_lugar["tarefa"] = asyncio.create_task(_volta_do_segundo_lugar())
+
+
+_FRASE_DO_SEGUNDO_LUGAR = {
+    "sumiu": "A pasta não está acessível: o HD está desligado ou a nuvem não abriu.",
+    "sem_marca": ("A pasta existe, mas não é a que você escolheu: falta o arquivo que o "
+                  "programa deixou nela."),
+    "so_leitura": "O programa não tem permissão para gravar na pasta.",
+    "erro": "Alguns arquivos não puderam ser copiados.",
+}
+
+
+def _avisar_do_segundo_lugar(fora: dict) -> None:
+    situacao, do_espelho = fora.get("situacao"), bool(fora.get("do_espelho"))
+    if situacao == "sem_espaco" and do_espelho:
+        _aviso_do_backup("Os cortes não cabem mais no lugar do backup",
+                         "As cópias continuam indo para lá; os vídeos, não. Libere espaço ou "
+                         "desmarque os vídeos em Configurações, na parte Backup.", "cheio",
+                         timedelta(days=3))
+        return
+    if situacao == "sem_espaco":
+        _aviso_do_backup("O lugar do backup está cheio",
+                         "As cópias novas não cabem mais lá. Libere espaço ou escolha outra "
+                         "pasta em Configurações, na parte Backup.", "cheio", timedelta(days=3))
+        return
+    desde = copias._de_iso(fora.get("ruim_desde"))
+    if situacao in _FRASE_DO_SEGUNDO_LUGAR and desde is not None \
+            and copias._agora() - desde >= DIAS_SEM_O_SEGUNDO_LUGAR:
+        dias = (copias._agora() - desde).days
+        _aviso_do_backup(
+            f"Há {dias} dias " + ("os cortes não chegam" if do_espelho else
+                                  "o backup não chega") + " ao segundo lugar",
+            _FRASE_DO_SEGUNDO_LUGAR[situacao] + (
+                " As cópias continuam indo para lá." if do_espelho else
+                " As cópias continuam saindo neste computador."), "fora", timedelta(days=3))
+
+
+# O laco .............................................................................
+
+def _acordar_o_backup() -> None:
+    evento = _backup["evento"]
+    if evento is not None:
+        evento.set()
+
+
+async def _uma_volta_do_backup(agora: Optional[datetime] = None) -> dict:
+    """A copia que estiver na hora, o segundo lugar e o lembrete da conferencia.
+    Nunca levanta. Devolve `{"copia": nome | None}`."""
+    agora = agora or datetime.now(timezone.utc)
+    dados, feito = db.data_dir(), {"copia": None}
+    try:
+        ultimo_post = await publish_queue.ultimo_post()
+    except Exception:  # noqa: BLE001 -- o banco com defeito e a copia que vai dizer
+        ultimo_post = None
+    try:
+        guardadas = copias.listar(copias.pasta_das_copias(dados))
+        if copias.esta_na_hora(guardadas, copias.ler_estado(dados), agora,
+                               fuso_de_quem_usa.tz_do_tenant(db.SELF_HOST_TENANT_ID),
+                               BACKUP_HORAS, ultimo_post, copias.em_conferencia(dados)):
+            try:
+                feito["copia"] = (await asyncio.to_thread(_fazer_copia, "dia"))["nome"]
+                print(f"💾 Copia de seguranca feita: {feito['copia']}")
+            except copias.CopiaFalhou as e:
+                _avisar_que_falhou(e.codigo)
+        await _cuidar_do_segundo_lugar(bool(feito["copia"]), agora)
+        await asyncio.to_thread(_varrer_recebidas, 24 * 3600)
+        conferencia = copias.conferencia(dados)
+        desde = copias._de_iso((conferencia or {}).get("desde"))
+        if desde is not None and agora - desde >= LEMBRAR_DA_CONFERENCIA:
+            _aviso_do_backup("Os posts estão parados esperando você",
+                             "Uma cópia de segurança voltou. Confira o que já foi postado em "
+                             "Configurações, na parte Backup, e o programa volta a postar.",
+                             "conferir", timedelta(hours=24))
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: a volta do laco parou ({type(e).__name__}: {e}).")
+    return feito
+
+
+async def _laco_do_backup():
+    """De tempos em tempos, ou na hora em que alguem pede (`_acordar_o_backup`)."""
+    evento = _backup["evento"] = asyncio.Event()
+    await asyncio.sleep(ATRASO_INICIAL_DO_BACKUP)
+    while True:
+        evento.clear()
+        if not _draining and not _voltando_uma_copia():
+            await _uma_volta_do_backup()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(evento.wait(), INTERVALO_DO_BACKUP)
+
+
+# As telas ...........................................................................
+
+def _escolhe_a_pasta_pelo_atalho() -> bool:
+    """No Docker o motor so enxerga o que o Windows montou: um caminho digitado no
+    site seria um caminho de dentro do container."""
+    return _MOTOR.get("origem") == "docker" or bool((os.environ.get("BACKUP_FORA") or "").strip())
+
+
+async def _situacao_do_lugar(raiz: Optional[str]) -> str:
+    """Como o segundo lugar esta AGORA, sem prender a tela. Uma pergunta de cada
+    vez: cada uma presa numa unidade de rede e uma thread a menos no motor."""
+    if raiz is None:
+        return "sem_lugar"
+    tarefa = _segundo_lugar["olhando"]
+    if tarefa is None or tarefa.done() or _segundo_lugar["raiz"] != raiz:
+        tarefa = asyncio.ensure_future(asyncio.to_thread(copias_fora.situacao, raiz))
+        _segundo_lugar.update(olhando=tarefa, raiz=raiz)
+    try:
+        return await asyncio.wait_for(asyncio.shield(tarefa), PRAZO_DO_LUGAR_S)
+    except asyncio.TimeoutError:
+        return "demorou"
+    except Exception:  # noqa: BLE001
+        return "erro"
+
+
+async def _backup_para_a_tela() -> dict:
+    dados = db.data_dir()
+    estado = copias.ler_estado(dados)
+    lugar = copias_fora.onde(dados)
+    fora = estado.get("fora") or {}
+    conferencia = copias.conferencia(dados)
+    return {
+        "horas": BACKUP_HORAS, "banco": "arquivo" if _banco_em_disco() else "externo",
+        "pasta": os.path.abspath(copias.pasta_das_copias(dados)),
+        "copias": copias.listar(copias.pasta_das_copias(dados)),
+        "ultima": estado.get("ultima"), "erro": estado.get("erro"),
+        "fazendo": _backup["fazendo"],
+        "lugar": {
+            "mostrar": lugar["mostrar"], "por": lugar["por"],
+            "atalho": _escolhe_a_pasta_pelo_atalho(),
+            "situacao": await _situacao_do_lugar(lugar["raiz"]),
+            "opcoes": copias_fora.opcoes(dados),
+            "mesmo_disco": bool(lugar["raiz"]) and not lugar["por"] == "atalho"
+            and copias_fora.mesmo_disco(lugar["raiz"], dados),
+            # A ultima volta de OUTRA pasta nao diz nada desta.
+            "ultima_volta": fora if fora and fora.get("mostrar") == lugar["mostrar"] else None,
+            "levando": _espelhando(), "feitos": _segundo_lugar["feitos"],
+            "total": _segundo_lugar["total"],
+        },
+        "voltando": _volta_do_backup if _voltando_uma_copia() else None,
+        "restauracao": estado.get("restauracao"),
+        "conferencia": conferencia and {"desde": conferencia.get("desde"),
+                                        "pendentes": len(conferencia["pendentes"])},
+        "trazendo": _trazendo_para_a_tela(),
+    }
+
+
+@app.get("/api/backup")
+async def ver_backup(request: Request):
+    """As copias deste computador, o segundo lugar e o que estiver acontecendo.
+
+    A outra conta da instalacao nao ve nada disto, mas os posts DELA tambem param
+    enquanto o dono nao confere: e o unico pedaco que sai para ela."""
+    try:
+        await _so_o_dono(request)
+    except HTTPException as e:
+        if e.status_code != 403:
+            raise
+        return _recusa_do_backup("sem_acesso", 403,
+                                 parado=copias.conferencia(db.data_dir()) is not None)
+    return await _backup_para_a_tela()
+
+
+@app.post("/api/backup/agora")
+async def copiar_agora(request: Request):
+    _exigir_json(request)
+    await _so_o_dono(request)
+    try:
+        feita = await asyncio.to_thread(_fazer_copia, "mao")
+    except copias.CopiaFalhou as e:
+        return _recusa_do_backup(e.codigo, 507 if e.codigo == "sem_espaco" else 500)
+    print(f"💾 Copia de seguranca feita: {feita['nome']}")
+    await _cuidar_do_segundo_lugar(True, datetime.now(timezone.utc))
+    return await _backup_para_a_tela()
+
+
+@app.get("/api/backup/baixar")
+async def baixar_copia(request: Request, nome: str):
+    """Uma copia pelo navegador, sempre SEM as chaves: a pasta de downloads e o
+    lugar menos guardado do computador. Inteira, ela esta na pasta das copias."""
+    await _so_o_dono(request)
+    pasta = copias.pasta_das_copias(db.data_dir())
+    origem = os.path.join(pasta, nome)
+    if not copias.ler_nome(nome) or not os.path.isfile(origem):
+        raise HTTPException(status_code=404, detail="Esta cópia não existe mais.")
+    temporario = os.path.join(pasta, f".baixar-{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        await asyncio.to_thread(copias.copiar_para, origem, temporario, False)
+    except (OSError, *copias._ZIP_ESTRAGADO) as e:
+        print(f"⚠️  Backup: a copia {nome} nao pode ser baixada ({type(e).__name__}: {e}).")
+        return _recusa_do_backup("corrompida", 500)
+    return FileResponse(temporario, media_type="application/zip", filename=nome,
+                        background=BackgroundTask(copias._apagar, temporario))
+
+
+# Escolher o segundo lugar ...........................................................
+
+@app.put("/api/backup/fora")
+async def escolher_o_segundo_lugar(request: Request):
+    """A pasta (`pasta`, ou null para esquecer) e o que vai para la (`segredos`,
+    `projetos`, `originais`)."""
+    corpo = await _corpo_json(request)
+    await _so_o_dono(request)
+    dados = db.data_dir()
+    mudancas = {n: bool(corpo[n]) for n in copias_fora.OPCOES if n in corpo}
+    if "pasta" in corpo:
+        if _escolhe_a_pasta_pelo_atalho():
+            return _recusa_do_backup("pelo_atalho", 409)
+        mudancas["pasta"] = None
+        if corpo["pasta"]:
+            def _preparar():
+                pasta = copias_fora.validar_pasta(
+                    corpo["pasta"], (dados, OUTPUT_DIR, UPLOAD_DIR))
+                copias_fora.preparar_lugar(pasta)
+                return pasta
+            try:
+                mudancas["pasta"] = await asyncio.wait_for(asyncio.to_thread(_preparar), 20)
+            except copias_fora.LugarInvalido as e:
+                return _recusa_do_backup(e.codigo)
+            except asyncio.TimeoutError:
+                return _recusa_do_backup("demorou", 504)
+    if not mudancas:
+        raise HTTPException(status_code=400, detail="Nada a mudar.")
+    await asyncio.to_thread(functools.partial(copias_fora.mudar, dados, **mudancas))
+    # O que estiver indo para o lugar de antes (ou com as escolhas de antes) para.
+    _segundo_lugar.update(parar=_espelhando(), pedida=True)
+    _acordar_o_backup()
+    return await _backup_para_a_tela()
+
+
+@app.get("/api/backup/lugares")
+async def sugerir_lugares(request: Request):
+    """Onde guardar (as nuvens e os outros discos deste computador) e quanto os
+    projetos ocupariam. Sob demanda: medir abre o metadata de cada projeto."""
+    await _so_o_dono(request)
+    agora = datetime.now(timezone.utc)
+    guardado = _tamanho_do_espelho
+    if guardado["quando"] is None or agora - guardado["quando"] > VALIDADE_DO_TAMANHO_DOS_PROJETOS:
+        guardado["valor"] = await asyncio.to_thread(copias_fora.medir, OUTPUT_DIR, UPLOAD_DIR)
+        guardado["quando"] = agora
+    lugares = []
+    if not _escolhe_a_pasta_pelo_atalho():
+        # Uma unidade de rede desligada: sem as sugestoes, resta escrever a pasta.
+        with contextlib.suppress(asyncio.TimeoutError):
+            lugares = await asyncio.wait_for(
+                asyncio.to_thread(copias_fora.lugares, db.data_dir()), 20)
+    return {"lugares": lugares, "espelho": guardado["valor"]}
+
+
+@app.get("/api/backup/fora")
+async def ver_o_segundo_lugar(request: Request):
+    """As instalacoes e as copias que ha no segundo lugar -- a de antes de formatar
+    o computador, a do notebook."""
+    await _so_o_dono(request)
+    dados = db.data_dir()
+    lugar = copias_fora.onde(dados)
+    situacao = await _situacao_do_lugar(lugar["raiz"])
+    if situacao != "ok":
+        return {"situacao": situacao, "instalacoes": []}
+    achadas = await asyncio.to_thread(
+        copias_fora.instalacoes, lugar["raiz"], copias.instalacao(dados), copias.daqui(dados))
+    return {"situacao": situacao, "instalacoes": achadas}
+
+
+# Voltar .............................................................................
+
+def _varrer_recebidas(idade_s: float) -> None:
+    """As copias enviadas pelo navegador que ninguem usou."""
+    pasta = os.path.join(copias.pasta_das_copias(db.data_dir()), copias.RECEBIDAS)
+    try:
+        nomes = os.listdir(pasta)
+    except OSError:
+        return
+    for nome in nomes:
+        caminho = os.path.join(pasta, nome)
+        with contextlib.suppress(OSError):
+            if time.time() - os.path.getmtime(caminho) > idade_s:
+                os.remove(caminho)
+
+
+_RECEBIDA = re.compile(r"^[0-9a-f]{32}\.zip$")
+
+
+def _caminho_da_copia(corpo: dict) -> str:
+    """O arquivo que o pedido aponta: `{"origem": "daqui" | "fora" | "recebida",
+    "nome", "instalacao"}`. Levanta `CopiaInvalida`. So nomes que nos gravamos: o
+    pedido vem do site, e um caminho livre leria qualquer arquivo."""
+    nome, origem = corpo.get("nome"), corpo.get("origem") or "daqui"
+    pasta = copias.pasta_das_copias(db.data_dir())
+    caminho = None
+    if isinstance(nome, str):
+        if origem == "daqui" and copias.ler_nome(nome):
+            caminho = os.path.join(pasta, nome)
+        elif origem == "recebida" and _RECEBIDA.fullmatch(nome):
+            caminho = os.path.join(pasta, copias.RECEBIDAS, nome)
+        elif origem == "fora":
+            raiz = copias_fora.onde(db.data_dir())["raiz"]
+            caminho = raiz and copias_fora.copia_de_la(raiz, corpo.get("instalacao"), nome)
+    if not caminho or not os.path.isfile(caminho):
+        raise copias.CopiaInvalida("nao_achei")
+    return caminho
+
+
+def _por_que_nao_volta() -> Optional[str]:
+    """O que impede uma copia de voltar agora, ou None."""
+    if _voltando_uma_copia():
+        return "voltando"
+    if _banco_em_disco() is None:
+        return "banco_externo"
+    if _jobs_ativos():
+        return "jobs"
+    if publish_queue.EM_VOO:
+        return "postando"
+    if _TRAVA_DA_AUTOMACAO.locked():
+        return "automacao"
+    if _reinicio_pedido or _TRAVA_DA_ATUALIZACAO.locked():
+        return "atualizando"
+    return None
+
+
+def _contar_o_de_agora() -> Optional[dict]:
+    """O que ha hoje, para a pessoa comparar com a copia. None se nao da para ler."""
+    banco = _banco_em_disco()
+    try:
+        return copias.contar(banco) if banco and os.path.exists(banco) else None
+    except Exception:  # noqa: BLE001 -- banco com defeito e um motivo de voltar
+        return None
+
+
+async def _resumo_da_copia(corpo: dict) -> dict:
+    """Levanta `CopiaInvalida`."""
+    caminho = await asyncio.to_thread(_caminho_da_copia, corpo)
+    resumo = await asyncio.to_thread(functools.partial(
+        copias.conferir, caminho, versao_atual=_MOTOR.get("versao"),
+        banco_em=copias.pasta_das_copias(db.data_dir())))
+    return {"copia": resumo, "agora": await asyncio.to_thread(_contar_o_de_agora),
+            "de_outra": resumo.get("instalacao") not in copias.daqui(db.data_dir()),
+            "impedimento": _por_que_nao_volta()}
+
+
+@app.post("/api/backup/conferir")
+async def conferir_copia(request: Request):
+    """Abre a copia inteira, confere cada byte e o banco, e diz o que ha nela.
+    Nada muda."""
+    corpo = await _corpo_json(request)
+    await _so_o_dono(request)
+    try:
+        return await _resumo_da_copia(corpo)
+    except copias.CopiaInvalida as e:
+        return _recusa_do_backup(e.codigo)
+
+
+#: Nenhum dos tres passa por pedido "simples": de outra pagina, exigem o preflight
+#: que so o painel tem (a razao do `_exigir_json`).
+_TIPOS_DE_ZIP = ("application/zip", "application/x-zip-compressed", "application/octet-stream")
+
+
+@app.post("/api/backup/enviar")
+async def enviar_copia(request: Request):
+    """O arquivo de uma copia, escolhido no navegador: o corpo do pedido e o ZIP."""
+    tipo = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if tipo not in _TIPOS_DE_ZIP:
+        raise HTTPException(status_code=415, detail="Mande o arquivo .zip da cópia.")
+    await _so_o_dono(request)
+    pasta = os.path.join(copias.pasta_das_copias(db.data_dir()), copias.RECEBIDAS)
+    nome = f"{uuid.uuid4().hex}.zip"
+    parte = os.path.join(pasta, nome + ".parte")
+    try:
+        os.makedirs(pasta, exist_ok=True)
+        await asyncio.to_thread(_varrer_recebidas, 3600)
+        recebido = 0
+        with copias._abrir_privado(parte) as f:
+            async for pedaco in request.stream():
+                recebido += len(pedaco)
+                if recebido > copias.MAXIMO_RECEBIDO:
+                    raise copias.CopiaInvalida("grande_demais")
+                f.write(pedaco)
+        os.replace(parte, os.path.join(pasta, nome))
+        resumo = await _resumo_da_copia({"origem": "recebida", "nome": nome})
+        return {"nome": nome, **resumo}
+    except copias.CopiaInvalida as e:
+        copias._apagar(os.path.join(pasta, nome))
+        return _recusa_do_backup(e.codigo)
+    except OSError as e:
+        print(f"⚠️  Backup: a copia enviada nao foi gravada ({type(e).__name__}: {e}).")
+        return _recusa_do_backup("sem_espaco" if copias._sem_espaco(e) else "gravar", 507)
+    finally:
+        copias._apagar(parte)
+
+
+def _preparar_a_volta(corpo: dict) -> dict:
+    """O que ha agora vira uma copia (`antes`), e a escolhida fica pronta para o
+    boot. Sincrono. Levanta `CopiaFalhou` ou `CopiaInvalida`."""
+    dados, banco, versao = db.data_dir(), _banco_em_disco(), _MOTOR.get("versao")
+    caminho = _caminho_da_copia(corpo)
+    # Antes de guardar: tres arquivos errados seguidos trocariam pelas copias
+    # iguais de hoje as que alguem guardou antes de voltar outra vez.
+    copias.conferir(caminho, versao_atual=versao)
+    antes = copias.guardar_o_de_agora(dados, banco, **_opcoes_da_copia())
+    pedido = copias.preparar(dados, banco, caminho, versao_atual=versao, antes=antes["nome"],
+                             acertar=db_acerto.atualizar_arquivo)
+    copias.podar(copias.pasta_das_copias(dados))
+    return pedido
+
+
+#: Um reinicio leva poucos segundos. Se o processo ainda esta aqui depois disto, o
+#: sinal nao pegou, e quem resolve e a pessoa.
+PRAZO_DO_REINICIO_S = 90
+
+
+def _encerrar_o_processo() -> None:
+    os._exit(0)
+
+
+def _o_reinicio_nao_veio() -> None:
+    if _volta_do_backup["etapa"] == "reiniciando":
+        print("⚠️  Backup: o reinicio nao aconteceu; feche e abra o motor.", flush=True)
+        _volta_do_backup["etapa"] = "esperando"
+
+
+def _reiniciar_para_a_copia() -> str:
+    """Reinicia o motor, que troca o banco ao subir. Devolve a etapa seguinte:
+    `reiniciando`, ou `esperando` quando so a pessoa sabe fechar e abrir."""
+    origem, laco = _MOTOR.get("origem"), asyncio.get_running_loop()
+    if origem == "docker" and atualizar_motor.subiu_pelo_compose():
+        _reiniciar_o_container("Uma copia de seguranca vai voltar: reiniciando.")
+        laco.call_later(PRAZO_DO_REINICIO_S, _o_reinicio_nao_veio)
+        return "reiniciando"
+    if origem == "ajudante" and os.environ.get("CORTES_PEDIDO_DE_ATUALIZACAO"):
+        # A bandeja ve o motor parado e o abre de novo em segundos.
+        print("🔄 Uma copia de seguranca vai voltar: reiniciando.", flush=True)
+        laco.call_later(1.5, _encerrar_o_processo)
+        laco.call_later(PRAZO_DO_REINICIO_S, _o_reinicio_nao_veio)
+        return "reiniciando"
+    print("🔄 Uma copia de seguranca esta pronta para voltar: feche e abra o motor.",
+          flush=True)
+    return "esperando"
+
+
+@app.post("/api/backup/restaurar")
+async def restaurar_copia(request: Request):
+    """Volta para uma copia. O que ha agora e guardado antes, e o motor reinicia: a
+    troca e no boot (`copias.aplicar_pendente`). Dali ate a pessoa conferir a lista,
+    nada e postado."""
+    corpo = await _corpo_json(request)
+    await _so_o_dono(request)
+    impedimento = _por_que_nao_volta()
+    if impedimento:
+        return _recusa_do_backup(impedimento, 409)
+    # Daqui ate o reinicio o middleware recusa o que mudaria o banco.
+    _volta_do_backup.update(etapa="guardando", copia=None)
+    codigo, status = None, 422
+    try:
+        pedido = await asyncio.to_thread(_preparar_a_volta, corpo)
+        if publish_queue.EM_VOO:        # comecou entre a pergunta e a pausa
+            codigo, status = "postando", 409
+    except copias.CopiaInvalida as e:
+        codigo = e.codigo
+    except copias.CopiaFalhou as e:
+        print(f"⚠️  Backup: a volta nao foi preparada ({e}).")
+        codigo, status = e.codigo, 507 if e.codigo == "sem_espaco" else 500
+    except BaseException:
+        await _desistir_da_volta()
+        raise
+    if codigo:
+        await _desistir_da_volta()
+        return _recusa_do_backup(codigo, status)
+    _volta_do_backup.update(etapa=_reiniciar_para_a_copia(), copia=pedido["copia"])
+    return JSONResponse(status_code=202, content={"voltando": _volta_do_backup})
+
+
+async def _desistir_da_volta() -> None:
+    try:
+        await asyncio.to_thread(copias.desistir, db.data_dir())
+    finally:
+        _volta_do_backup.update(etapa=None, copia=None)
+
+
+@app.post("/api/backup/desistir")
+async def desistir_da_volta(request: Request):
+    """So enquanto a pessoa ainda nao fechou o programa: ate ali nada foi trocado."""
+    _exigir_json(request)
+    await _so_o_dono(request)
+    if _volta_do_backup["etapa"] not in (None, "esperando"):
+        return _recusa_do_backup("voltando", 409)
+    await _desistir_da_volta()
+    return await _backup_para_a_tela()
+
+
+# A conferencia ......................................................................
+
+async def _conferencia_para_a_tela() -> Optional[dict]:
+    """O que a copia que voltou nao sabe: os posts da agenda dela cuja hora ja
+    passou, os que perderam o video e os projetos que ficaram fora da agenda."""
+    dados = db.data_dir()
+    conferencia = copias.conferencia(dados)
+    if conferencia is None:
+        return None
+    agenda = await publish_queue.agenda_inteira()
+    na_agenda = {l["id"] for l in agenda}
+    # O que a pessoa ja resolveu por outra tela (publicou a mao, tirou da agenda).
+    sumiram = [p["id"] for p in conferencia["pendentes"] if p["id"] not in na_agenda]
+    if sumiram:
+        conferencia = copias.resolver(dados, sumiram) or conferencia
+    pendentes = {p["id"] for p in conferencia["pendentes"]}
+
+    def linha(l: dict) -> dict:
+        job = jobs.get(l["job_id"])
+        titulo = l["titulo"]
+        if not titulo and job:
+            titulo = _resumo_do_job(l["job_id"], job).get("title")
+        return {"id": l["id"], "quando": l["quando"].isoformat(), "plataforma": l["plataforma"],
+                "handle": l["handle"], "titulo": titulo, "corte": l["corte"],
+                "job_id": l["job_id"], "tem_video": _clip_em_memoria(job, l["corte"]) is not None}
+
+    linhas = [linha(l) for l in agenda]
+    futuros = [l for l in linhas if l["id"] not in pendentes]
+    return {
+        "desde": conferencia.get("desde"), "copia": conferencia.get("copia") or {},
+        "antes": conferencia.get("antes"), "levadas": conferencia.get("levadas") or 0,
+        "leu_o_de_agora": bool(conferencia.get("leu_o_de_agora")),
+        "de_outra": bool(conferencia.get("de_outra")),
+        "pendentes": [l for l in linhas if l["id"] in pendentes],
+        "agenda": {"total": len(futuros), "primeira": futuros[0]["quando"] if futuros else None,
+                   "sem_video": [l for l in futuros if not l["tem_video"]]},
+        "projetos_de_depois": [
+            {"id": i, "titulo": _resumo_do_job(i, jobs[i]).get("title")}
+            for i in conferencia.get("projetos") or [] if i in jobs],
+    }
+
+
+@app.get("/api/backup/conferencia")
+async def ver_conferencia(request: Request):
+    await _so_o_dono(request)
+    try:
+        return {"conferencia": await _conferencia_para_a_tela()}
+    except Exception as e:
+        raise _erro_da_fila(e)
+
+
+async def _soltar_a_automacao() -> None:
+    """O fim dos videos que a automacao cortou depois da copia: a agenda que os
+    cortes deles ganharam nao voltou, e e refeita agora -- todos antes de a receita
+    cortar outro (`copias_fatos._levar_a_automacao`)."""
+    async with _TRAVA_DA_AUTOMACAO:
+        for item in await automacao.todos_em_andamento():
+            ficha = db.usar_tenant(item["tenant_id"])
+            try:
+                candidato = await automacao.candidato(item["id"])
+                if candidato is not None:
+                    await _conferir_em_andamento(candidato)
+            except Exception as e:  # noqa: BLE001 -- um nao para os outros
+                print(f"⚠️  Backup: o video {item['id']} da automacao nao foi retomado ({e}).")
+            finally:
+                db.restaurar_tenant(ficha)
+
+
+@app.post("/api/backup/conferencia")
+async def responder_conferencia(request: Request):
+    """`sairam` (foi ao ar), `nao_sairam` (volta para a agenda) e `tirar` (sai dela):
+    listas de ids. `terminar` solta os posts e a automacao, com a lista vazia."""
+    corpo = await _corpo_json(request)
+    await _so_o_dono(request)
+    dados = db.data_dir()
+    conferencia = copias.conferencia(dados)
+    if conferencia is None:
+        return _recusa_do_backup("sem_conferencia", 409)
+
+    def pedidos(campo: str) -> set:
+        valor = corpo.get(campo)
+        return {i for i in valor if isinstance(i, str)} if isinstance(valor, list) else set()
+
+    pendentes = {p["id"] for p in conferencia["pendentes"]}
+    sairam, tirar = pedidos("sairam") & pendentes, pedidos("tirar")
+    try:
+        resolvidos = pedidos("nao_sairam") & pendentes
+        for post in await publish_queue.agenda_inteira():
+            if post["id"] not in sairam | tirar:
+                continue
+            ficha = db.usar_tenant(post["tenant_id"])
+            try:
+                if post["id"] in sairam:
+                    await publish_queue.marcar_publicado(post["id"], quando=post["quando"])
+                else:
+                    await publish_queue.cancelar(post["id"])
+                resolvidos.add(post["id"])
+            finally:
+                db.restaurar_tenant(ficha)
+        if resolvidos:
+            copias.resolver(dados, resolvidos)
+        if corpo.get("terminar"):
+            na_tela = await _conferencia_para_a_tela()      # tira os ja resolvidos
+            if na_tela and na_tela["pendentes"]:
+                return _recusa_do_backup("faltam", 409, faltam=len(na_tela["pendentes"]))
+            if not copias.terminar_conferencia(dados):
+                return _recusa_do_backup("gravar", 500)
+            print("▶️  Backup: conferencia terminada; os posts e a automacao voltaram.")
+            _acordar_o_backup()
+            await _soltar_a_automacao()
+        return {"conferencia": await _conferencia_para_a_tela()}
+    except Exception as e:
+        raise _erro_da_fila(e)
+
+
+# Trazer os projetos .................................................................
+
+def _trazendo_para_a_tela() -> Optional[dict]:
+    tarefa = _trazendo["tarefa"]
+    if tarefa is None and _trazendo["resultado"] is None:
+        return None
+    return {"rodando": tarefa is not None, "feitos": _trazendo["feitos"],
+            "total": _trazendo["total"], "instalacao": _trazendo["instalacao"],
+            "resultado": _trazendo["resultado"]}
+
+
+async def _trazer_projetos(raiz: str, instalacao: str, ids: list) -> None:
+    try:
+        feito = await asyncio.to_thread(functools.partial(
+            copias_fora.trazer, db.data_dir(), OUTPUT_DIR, UPLOAD_DIR, raiz, instalacao, ids,
+            parar=lambda: _draining or _voltando_uma_copia(),
+            avancar=lambda feitos, total: _trazendo.update(feitos=feitos, total=total)))
+        if feito["trazidos"]:
+            trazidos = set(feito["trazidos"])
+            await _registrar_projetos_que_faltam(trazidos)
+            await _acertar_os_canais(trazidos)
+        print(f"📥 Backup: {len(feito['trazidos'])} projeto(s) voltaram do segundo lugar.")
+        _trazendo["resultado"] = {"situacao": feito["situacao"],
+                                  **{c: len(feito[c]) for c in ("trazidos", "ja_estavam",
+                                                                "faltaram")}}
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️  Backup: trazer os projetos parou ({type(e).__name__}: {e}).")
+        _trazendo["resultado"] = {"situacao": "erro", "trazidos": 0, "ja_estavam": 0,
+                                  "faltaram": len(ids)}
+    finally:
+        _trazendo["tarefa"] = None
+
+
+@app.get("/api/backup/projetos")
+async def ver_projetos_de_la(request: Request, instalacao: Optional[str] = None):
+    """Os projetos que o segundo lugar guarda, e quais ja estao aqui."""
+    await _so_o_dono(request)
+    dados = db.data_dir()
+    lugar = copias_fora.onde(dados)
+    situacao = await _situacao_do_lugar(lugar["raiz"])
+    instalacao = instalacao or copias.instalacao(dados)
+    if situacao != "ok" or not copias.instalacao_valida(instalacao):
+        return {"situacao": situacao, "projetos": [], "trazendo": _trazendo_para_a_tela()}
+    de_la = await asyncio.to_thread(copias_fora.projetos_de_la, lugar["raiz"], instalacao)
+    return {"situacao": situacao, "trazendo": _trazendo_para_a_tela(), "projetos": [
+        {**p, "aqui": os.path.isdir(os.path.join(OUTPUT_DIR, p["id"]))} for p in de_la]}
+
+
+@app.post("/api/backup/projetos")
+async def trazer_projetos(request: Request):
+    """Traz os projetos de `ids` -- ou, sem a lista, todos os que faltam aqui."""
+    corpo = await _corpo_json(request)
+    await _so_o_dono(request)
+    dados = db.data_dir()
+    raiz = copias_fora.onde(dados)["raiz"]
+    situacao = await _situacao_do_lugar(raiz)
+    if situacao != "ok":
+        return _recusa_do_backup(situacao, 409)
+    instalacao = corpo.get("instalacao") or copias.instalacao(dados)
+    if not copias.instalacao_valida(instalacao):
+        return _recusa_do_backup("nao_achei")
+    ids = corpo.get("ids")
+    if not isinstance(ids, list):
+        de_la = await asyncio.to_thread(copias_fora.projetos_de_la, raiz, instalacao)
+        ids = [p["id"] for p in de_la if not os.path.isdir(os.path.join(OUTPUT_DIR, p["id"]))]
+    if _trazendo["tarefa"] is not None:     # depois das esperas: dois cliques juntos
+        return _recusa_do_backup("trazendo", 409)
+    _trazendo.update(instalacao=instalacao, feitos=0, total=len(ids), resultado=None,
+                     tarefa=asyncio.create_task(_trazer_projetos(
+                         raiz, instalacao, [i for i in ids if isinstance(i, str)])))
+    return JSONResponse(status_code=202, content={"trazendo": _trazendo_para_a_tela()})
 
 
 # --- Automacao por canal (Fase 7, etapa 7.5) --------------------------------
@@ -8444,6 +9545,8 @@ async def _uma_volta_da_automacao(agora: Optional[datetime] = None) -> dict:
             print(f"⚠️  Automacao: nao consegui ler as receitas ({e})")
             return feito
         for r in ativas:
+            if _voltando_uma_copia():
+                break
             try:
                 situacao = await _cuidar_da_receita(r["id"], r["tenant_id"], agora=agora)
             except Exception as e:
@@ -8465,7 +9568,8 @@ async def _laco_da_automacao():
     anda um passo. Nao roda enquanto a instancia drena, como o agendador."""
     await asyncio.sleep(ATRASO_INICIAL_DA_AUTOMACAO)
     while True:
-        if not _draining:
+        # Parada tambem enquanto uma copia que voltou espera a conferencia (7.12).
+        if not _draining and not _parado_pelo_backup():
             await _uma_volta_da_automacao()
         await asyncio.sleep(INTERVALO_DA_AUTOMACAO)
 
@@ -8594,6 +9698,8 @@ async def rodar_agora(canal_id: str, tipo: Optional[str] = None):
     receita = await _receita_do_canal(canal_id, _tipo_da_receita(tipo))
     if not receita["ativa"]:
         raise HTTPException(status_code=400, detail="Ligue a receita primeiro.")
+    if _parado_pelo_backup():
+        raise HTTPException(status_code=409, detail=PARADO_PELO_BACKUP)
     async with _TRAVA_DA_AUTOMACAO:
         situacao = await _cuidar_da_receita(receita["id"], db.tenant_atual())
         await automacao.anotar(receita["id"], situacao=situacao,
@@ -8882,6 +9988,17 @@ async def exigir_dono(request: Request) -> dict:
     return sessao
 
 
+async def exigir_dono_da_instalacao(request: Request) -> dict:
+    """O dono do MOTOR, e nao o de um tenant: a segunda conta nasce `owner` do
+    espaco dela (`criar_usuario`), e o motor -- as chaves de IA, a versao, a copia
+    de seguranca com tudo de todos -- e um so para todas."""
+    sessao = await exigir_dono(request)
+    if sessao["tenant_id"] != db.SELF_HOST_TENANT_ID:
+        raise HTTPException(status_code=403,
+                            detail="Só o dono da instalação pode fazer isso.")
+    return sessao
+
+
 #: Caminhos que respondem sem sessao mesmo com a auth ativa. A lista e curta e
 #: explicita de proposito: `/api/config` e como o painel descobre que precisa
 #: pedir login, `/api/auth/*` e como se faz login, e os dois `/health` sao o que
@@ -8996,6 +10113,8 @@ async def tranca_da_api(request: Request, call_next):
         return JSONResponse(status_code=404, content={"detail": "Not found"})
     if not caminho.startswith("/api/") or _rota_publica(caminho):
         return await call_next(request)
+    if _voltando_uma_copia() and _mudaria_algo(request):
+        return JSONResponse(status_code=409, content={"detail": VOLTANDO_UMA_COPIA})
     if not await _auth_ativa():
         return await call_next(request)
     sessao = await _sessao(request)
@@ -10497,7 +11616,7 @@ async def trocar_aplicativo(request: Request):
     """
     _exigir_json(request)
     if await _auth_ativa():
-        await exigir_dono(request)
+        await exigir_dono_da_instalacao(request)
     try:
         corpo = await request.json()
     except ValueError:

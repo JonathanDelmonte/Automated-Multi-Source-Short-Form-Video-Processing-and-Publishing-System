@@ -3535,6 +3535,15 @@ autor, que ainda nao chegou):
   .pasta-do-backup`). Dois enganos silenciosos: a letra do HD que saiu vira a de outro
   disco, e o Docker, sem conseguir montar uma pasta, poe uma VAZIA no lugar. So quem
   escolhe a pasta cria a marca; nunca recria-la "para consertar".
+- **Nenhuma pergunta ao segundo lugar roda no laco de eventos**: um `stat` numa pasta
+  de rede desligada leva meio minuto, e o motor inteiro pararia junto. E
+  `_situacao_do_lugar` (numa thread, com prazo) ou `asyncio.to_thread`, e so se
+  pergunta mais a uma pasta que respondeu.
+- **Arquivo de nuvem pode existir sem estar baixado** (num computador novo, o OneDrive
+  inteiro): ler e o que o traz, ou o que falha. Por isso `copias.conferir` le o arquivo
+  todo antes de abri-lo -- o `zipfile` engole o erro, e a unica copia da pessoa sairia
+  como "nao e uma copia" em vez de `ilegivel` --, a marca que esta la e nao se le e
+  `erro`, nunca `sem_marca`, e o `.ps1` le do Windows o que o container vai ler.
 - **Nada alem das copias vai para la sem a pessoa marcar** (`copias_fora.OPCOES`): nem
   segredo (a pasta pode ser a de uma nuvem), nem video. O que ela apaga continua la 30
   dias, e "trazer" nunca escreve por cima de um projeto que existe.

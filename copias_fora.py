@@ -78,7 +78,7 @@ _DE_PROJETO = ("criacao.json", "compilacao.json")
 
 class LugarInvalido(ValueError):
     """`codigo`: vazio | relativo | nao_existe | nao_e_pasta | do_programa |
-    sem_permissao."""
+    sem_permissao | ilegivel."""
 
     def __init__(self, codigo: str):
         super().__init__(codigo)
@@ -168,15 +168,24 @@ def ler_marca(raiz: str) -> Optional[str]:
     return "sem-id"
 
 
+def tem_marca(raiz: str) -> bool:
+    """A marca esta la, mesmo que nao de para ler agora."""
+    return os.path.lexists(os.path.join(raiz, NOSSA_PASTA, MARCA))
+
+
 def situacao(raiz: Optional[str]) -> str:
-    """`sem_lugar` | `sumiu` | `sem_marca` | `ok`. So olha: gravar um arquivo de
-    teste a cada volta seria um arquivo a mais para a nuvem subir e apagar. A
-    pasta trancada aparece na primeira copia (`_motivo`)."""
+    """`sem_lugar` | `sumiu` | `sem_marca` | `erro` | `ok`. So olha: gravar um
+    arquivo de teste a cada volta seria um arquivo a mais para a nuvem subir e
+    apagar. A pasta trancada aparece na primeira copia (`_motivo`)."""
     if not raiz:
         return "sem_lugar"
     if not os.path.isdir(raiz):
         return "sumiu"
-    return "ok" if ler_marca(raiz) is not None else "sem_marca"
+    if ler_marca(raiz) is not None:
+        return "ok"
+    # A pasta e a certa, e quem falhou foi a leitura: a nuvem fechada, com o arquivo
+    # so na internet. Dizer "nao e a sua pasta" mandaria escolher outra.
+    return "erro" if tem_marca(raiz) else "sem_marca"
 
 
 def _motivo(erro: BaseException, raiz: str) -> str:
@@ -212,6 +221,8 @@ def preparar_lugar(raiz: str) -> str:
     try:
         os.makedirs(os.path.join(raiz, NOSSA_PASTA), exist_ok=True)
         marca = ler_marca(raiz)
+        if marca is None and tem_marca(raiz):
+            raise LugarInvalido("ilegivel")     # uma nova por cima seria outra pasta
         if marca is None:
             marca = uuid.uuid4().hex
             with open(os.path.join(raiz, NOSSA_PASTA, MARCA), "w", encoding="utf-8") as f:
@@ -248,7 +259,7 @@ def validar_pasta(texto, do_programa: Iterable[str] = ()) -> str:
         raise LugarInvalido("nao_e_pasta")
     # Escolheu a nossa pasta, e nao a de cima: vale a de cima.
     pai = os.path.dirname(caminho)
-    if os.path.basename(caminho) == NOSSA_PASTA and ler_marca(pai):
+    if os.path.basename(caminho) == NOSSA_PASTA and tem_marca(pai):
         caminho = pai
     if any(p and _dentro(caminho, p) for p in do_programa):
         raise LugarInvalido("do_programa")
@@ -1040,6 +1051,7 @@ def conferir_o_montado(environ: Mapping = os.environ) -> tuple:
         "sem_lugar": "Nenhuma pasta chegou ao Docker.",
         "sumiu": "A pasta nao chegou ao Docker.",
         "sem_marca": "O Docker pos uma pasta vazia no lugar da sua.",
+        "erro": "A pasta chegou, mas o Docker nao consegue ler o que ha nela.",
     }.get(estado, "A pasta chegou, mas o Docker nao consegue gravar nela.")
 
 

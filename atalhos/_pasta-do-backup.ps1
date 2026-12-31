@@ -49,8 +49,18 @@ function Caminho-Da-Marca([string]$pasta) {
     return [IO.Path]::Combine($pasta, $nossa, $marca)
 }
 
+# Le, alem de ver se existe: num computador novo o OneDrive mostra os arquivos sem
+# te-los baixado, e ler daqui os traz. O container talvez nao consiga, e diria que a
+# pasta nao e a certa.
+function Trazer-Da-Nuvem([string]$arquivo) {
+    try { [IO.File]::ReadAllText($arquivo) | Out-Null } catch { }
+}
+
 function Tem-Marca([string]$pasta) {
-    return [IO.File]::Exists((Caminho-Da-Marca $pasta))
+    $arquivo = Caminho-Da-Marca $pasta
+    if (-not [IO.File]::Exists($arquivo)) { return $false }
+    Trazer-Da-Nuvem $arquivo
+    return $true
 }
 
 function Ler-Escolha([string]$arquivo) {
@@ -267,6 +277,8 @@ switch ($Acao) {
                 [IO.File]::WriteAllText((Caminho-Da-Marca $escolhida),
                                         [Guid]::NewGuid().ToString("N") + "`n")
             }
+            # O container o reescreve, para provar que grava ali.
+            Trazer-Da-Nuvem ([IO.Path]::Combine($escolhida, $nossa, $leiaMe))
         } catch {
             Write-Host ""
             Write-Host " O Windows nao deixou gravar nesta pasta:"

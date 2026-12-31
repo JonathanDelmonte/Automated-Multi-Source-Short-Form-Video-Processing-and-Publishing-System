@@ -116,6 +116,28 @@ def test_pasta_sem_a_marca_nao_recebe_nada(casa):
     assert os.listdir(casa.raiz) == []
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/mem"), reason="so ha no Linux")
+def test_a_marca_que_nao_da_para_ler_nao_e_a_pasta_errada(casa):
+    """A nuvem fechada, com os arquivos so na internet: a marca esta la, e ler falha.
+    Dizer que a pasta e outra mandaria a pessoa escolher outra -- e a marca nova por
+    cima da de antes faria o programa estranhar o que ele mesmo guardou."""
+    casa.copia()
+    casa.escolher()
+    marca = os.path.join(casa.raiz, fora.NOSSA_PASTA, fora.MARCA)
+    os.remove(marca)
+    os.symlink("/proc/self/mem", marca)         # existe, abre, e ler da erro de verdade
+    assert fora.situacao(casa.raiz) == "erro"
+    assert casa.rodar()["situacao"] == "erro"
+    assert not os.path.exists(casa.de_la())
+    with pytest.raises(fora.LugarInvalido) as e:
+        fora.preparar_lugar(casa.raiz)
+    assert e.value.codigo == "ilegivel" and os.path.islink(marca)
+    # Escolheu a nossa pasta em vez da de cima: continua valendo a de cima.
+    assert fora.validar_pasta(os.path.join(casa.raiz, fora.NOSSA_PASTA)) == casa.raiz
+    deu, frase = fora.conferir_o_montado({"BACKUP_FORA": casa.raiz, "DATA_DIR": casa.data})
+    assert deu is False and "nao consegue ler" in frase
+
+
 def test_hd_desligado_no_meio_do_caminho(casa):
     casa.copia()
     casa.escolher()

@@ -8469,6 +8469,11 @@ async def _backup_para_a_tela() -> dict:
     lugar = copias_fora.onde(dados)
     fora = estado.get("fora") or {}
     conferencia = copias.conferencia(dados)
+    situacao = await _situacao_do_lugar(lugar["raiz"])
+    # So a pasta que respondeu, e fora do laco de eventos: uma unidade de rede
+    # desligada prende a pergunta por meio minuto, e o motor inteiro com ela.
+    mesmo_disco = situacao == "ok" and lugar["por"] != "atalho" and await asyncio.to_thread(
+        copias_fora.mesmo_disco, lugar["raiz"], dados)
     return {
         "horas": BACKUP_HORAS, "banco": "arquivo" if _banco_em_disco() else "externo",
         "pasta": os.path.abspath(copias.pasta_das_copias(dados)),
@@ -8478,10 +8483,8 @@ async def _backup_para_a_tela() -> dict:
         "lugar": {
             "mostrar": lugar["mostrar"], "por": lugar["por"],
             "atalho": _escolhe_a_pasta_pelo_atalho(),
-            "situacao": await _situacao_do_lugar(lugar["raiz"]),
-            "opcoes": copias_fora.opcoes(dados),
-            "mesmo_disco": bool(lugar["raiz"]) and not lugar["por"] == "atalho"
-            and copias_fora.mesmo_disco(lugar["raiz"], dados),
+            "situacao": situacao, "opcoes": copias_fora.opcoes(dados),
+            "mesmo_disco": mesmo_disco,
             # A ultima volta de OUTRA pasta nao diz nada desta.
             "ultima_volta": fora if fora and fora.get("mostrar") == lugar["mostrar"] else None,
             "levando": _espelhando(), "feitos": _segundo_lugar["feitos"],

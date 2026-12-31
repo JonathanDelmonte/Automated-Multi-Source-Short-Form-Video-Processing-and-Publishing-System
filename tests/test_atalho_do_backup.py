@@ -203,6 +203,24 @@ class TestEscolher:
         assert _roda(projeto, "escolher", pasta)[0] == 0
         assert copias_fora.ler_marca(str(pasta)) == antes
 
+    def test_traz_da_nuvem_o_que_o_container_vai_ler(self, projeto, tmp_path):
+        """Num computador novo, o OneDrive mostra os arquivos sem te-los baixado, e ler
+        do Windows e o que os traz. O container talvez nao consiga."""
+        pasta = tmp_path / "OneDrive"
+        pasta.mkdir()
+        copias_fora.preparar_lugar(str(pasta))
+        dentro = pasta / copias_fora.NOSSA_PASTA
+        testemunha = tmp_path / "testemunha.txt"
+        testemunha.write_text("x")
+        arquivos = [testemunha, dentro / copias_fora.MARCA, dentro / copias_fora.LEIA_ME]
+        for a in arquivos:
+            os.utime(a, (0, a.stat().st_mtime))     # "ninguem le desde 1970"
+        testemunha.read_text()
+        if testemunha.stat().st_atime == 0:
+            pytest.skip("este disco nao anota a hora da leitura")
+        assert _roda(projeto, "escolher", pasta)[0] == 0
+        assert [a.name for a in arquivos if a.stat().st_atime == 0] == []
+
     def test_escolheu_a_nossa_pasta_e_nao_a_de_cima(self, projeto, tmp_path):
         pasta = tmp_path / "HD"
         pasta.mkdir()

@@ -1278,7 +1278,12 @@ pasta, e o caminho inteiro entre os dois. Na conferência saíram quatro acertos
 terminar tiraria 16 posts bons; a agenda dizia que 16 posts continuavam quando os
 16 iam sair; os canais mostravam "0 projetos" depois de os projetos voltarem; e a
 cópia seguinte à volta podia demorar 6 horas — agora sai quando a conferência
-termina. **O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
+termina. Relendo depois do primeiro envio, mais três: a tela do backup perguntava ao
+motor mesmo escondida, e isso segurava a atualização sozinha do ajudante; com a pasta
+de rede desligada, uma pergunta ao disco parava o motor inteiro por até meio minuto; e
+uma cópia que a nuvem ainda não tinha baixado, num computador novo, aparecia como "não
+é uma cópia do programa" — agora a tela diz que não conseguiu ler e como fazê-la
+baixar. **O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
 Drive) chegando ao Docker — não achei documentação que garanta, e há relatos de
 montagem que falha calada; é por isso que o atalho confere de dentro — e uma volta
 de verdade. O roteiro está no `COMO-EXECUTAR.md`, Passo 21.

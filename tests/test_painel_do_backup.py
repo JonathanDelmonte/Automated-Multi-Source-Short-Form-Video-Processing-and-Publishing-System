@@ -393,6 +393,11 @@ def test_o_andamento_de_quem_volta():
                                              "faltaram": 5})
     assert faltou == {"nivel": "problema", "texto": "2 projetos voltaram. 5 não vieram: não há "
                                                     "espaço neste disco."}
+    # O computador novo, com os vídeos ainda só na nuvem: a frase diz o que fazer.
+    ilegiveis = frase(rodando=False, resultado={**feito, "situacao": "erro", "trazidos": 0,
+                                                "faltaram": 5})["texto"]
+    assert ilegiveis.startswith("5 não vieram: os arquivos não puderam ser lidos. Se a pasta é")
+    assert "“Sempre manter neste dispositivo”" in ilegiveis
     assert frase(rodando=False, resultado=None) is None and _js("m.fraseDeTrazer(null)") is None
 
 
@@ -606,6 +611,19 @@ def test_a_tela_so_pergunta_depressa_enquanto_algo_anda():
     # Esperando um video terminar, sao horas: nao de tres em tres segundos.
     esperando = {**ok, "espelho": {"situacao": "pausado"}}
     assert ritmo({"lugar": _lugar(volta=esperando, opcoes=com)}) == 60000
+
+
+def test_uma_aba_esquecida_nao_fica_perguntando():
+    """Toda pergunta do painel conta como uso, e o ajudante so se atualiza sozinho
+    com o programa parado ha 5 minutos. E cada uma olha a pasta do backup: um HD
+    externo nao dormiria nunca."""
+    app = (RAIZ / "app.py").read_text(encoding="utf-8")
+    assert "/api/backup" not in re.search(r"_SEM_ATIVIDADE = \((.*?)\)", app).group(1)
+    fonte = _telas()["Backup.jsx"]
+    chamadas = [fonte[m.end():m.end() + 120] for m in re.finditer(r"setInterval\(", fonte)]
+    assert chamadas and all("document.visibilityState === 'visible'" in c for c in chamadas)
+    # E a volta para a aba pergunta na hora.
+    assert "visibilitychange" in _fonte("lib", "backupNoMotor.js")
 
 
 # --------------------------------------------------------------------------- #

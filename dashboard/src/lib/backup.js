@@ -105,6 +105,8 @@ export function intervaloDaTela(tela) {
 const DE_NUVEM = /onedrive|google ?drive|meu drive|my drive|mi unidad|dropbox|icloud/i;
 export const pareceNuvem = (pasta) => DE_NUVEM.test(pasta || '');
 
+const NAO_LI_A_PASTA = 'Não consegui ler a pasta agora. Se ela é de uma nuvem, veja se o programa dela está aberto.';
+
 // Como o segundo lugar está: `{ nivel, texto }`. `lugar.situacao` é o de agora
 // (o motor acabou de olhar); `ultima_volta`, o que deu a última visita.
 export function estadoDoLugar(lugar, opcoes = {}) {
@@ -140,7 +142,9 @@ export function estadoDoLugar(lugar, opcoes = {}) {
       texto: 'A pasta demorou a responder. Se é um HD externo ou uma pasta de rede, veja se está ligado.',
     };
   }
-  if (situacao !== 'ok') return { nivel: 'atencao', texto: 'Não consegui olhar a pasta agora.' };
+  if (situacao !== 'ok') {
+    return { nivel: 'atencao', texto: `${NAO_LI_A_PASTA} As cópias continuam saindo neste computador.` };
+  }
   if (!fora) return { nivel: 'espera', texto: 'Pasta escolhida. As cópias vão para lá em instantes.' };
   // `do_espelho`: as cópias chegaram, e quem não coube são os vídeos. Quem diz
   // isso é o `estadoDoEspelho`.
@@ -313,6 +317,11 @@ export function faltamAqui(projetos) {
   };
 }
 
+// Num computador novo, a nuvem mostra os arquivos antes de baixá-los. Ler costuma
+// trazê-los; com ela fechada ou sem internet, não.
+const BAIXE_DA_NUVEM = 'Se a pasta é de uma nuvem, espere ela baixar e tente de novo. No OneDrive: botão direito '
+  + 'em Virtu Clips, “Sempre manter neste dispositivo”.';
+
 export function fraseDeTrazer(trazendo) {
   if (!trazendo) return null;
   if (trazendo.rodando) {
@@ -334,7 +343,8 @@ export function fraseDeTrazer(trazendo) {
   }[r.situacao] || 'os arquivos não puderam ser lidos';
   return {
     nivel: 'problema',
-    texto: `${texto ? `${texto} ` : ''}${plural(faltaram, 'não veio', 'não vieram')}: ${porque}.`,
+    texto: `${texto ? `${texto} ` : ''}${plural(faltaram, 'não veio', 'não vieram')}: ${porque}.`
+      + `${r.situacao === 'erro' ? ` ${BAIXE_DA_NUVEM}` : ''}`,
   };
 }
 
@@ -585,6 +595,7 @@ export const ERROS = {
   formato_novo: 'Esta cópia foi feita por uma versão mais nova do programa. Atualize o programa e tente de novo.',
   versao_nova: 'Esta cópia foi feita por uma versão mais nova do programa. Atualize o programa e tente de novo.',
   corrompida: 'O arquivo desta cópia está estragado. Use outra.',
+  ilegivel: `Não consegui ler o arquivo. ${BAIXE_DA_NUVEM}`,
   nome_invalido: 'Este arquivo tem nomes que o programa não grava. Não é uma cópia confiável.',
   grande_demais: 'Este arquivo é grande demais para ser uma cópia do programa.',
   banco_quebrado: 'O banco que está dentro desta cópia tem defeito. Use outra.',
@@ -601,7 +612,7 @@ export const ERROS = {
   sem_lugar: 'Nenhuma pasta escolhida ainda.',
   sumiu: 'A pasta não está acessível agora.',
   sem_marca: 'A pasta não é a que você escolheu.',
-  erro: 'Não consegui olhar a pasta agora.',
+  erro: NAO_LI_A_PASTA,
   // o resto
   sem_espaco: 'Não há espaço no disco deste computador.',
   gravar: 'Não deu para gravar no disco deste computador.',

@@ -144,7 +144,7 @@ class CopiaFalhou(RuntimeError):
 class CopiaInvalida(ValueError):
     """`codigo`: nao_e_copia | outro_programa | formato_novo | versao_nova |
     corrompida | nome_invalido | grande_demais | banco_quebrado | sem_banco |
-    banco_externo | nao_achei."""
+    banco_externo | nao_achei | ilegivel."""
 
     def __init__(self, codigo: str, detalhe: str = ""):
         super().__init__(f"{codigo}: {detalhe}" if detalhe else codigo)
@@ -822,6 +822,15 @@ def _entradas_validas(z: zipfile.ZipFile) -> list:
     return infos
 
 
+def _ler_inteiro(caminho: str) -> None:
+    """Do comeco ao fim, sem guardar nada. Numa pasta de nuvem o arquivo pode estar so
+    na internet, e e ler que o traz. Sem isto, a falha dessa leitura sairia como "nao e
+    uma copia": o `zipfile` engole o erro e so ve um arquivo sem o fim de um ZIP."""
+    with open(caminho, "rb") as f:
+        while f.read(1024 * 1024):
+            pass
+
+
 def conferir(caminho: str, *, versao_atual: Optional[str] = None,
              banco_em: Optional[str] = None) -> dict:
     """Le uma copia inteira e devolve o resumo dela. Levanta `CopiaInvalida`.
@@ -831,6 +840,10 @@ def conferir(caminho: str, *, versao_atual: Optional[str] = None,
     """
     if not os.path.isfile(caminho):
         raise CopiaInvalida("nao_achei")
+    try:
+        _ler_inteiro(caminho)
+    except OSError as e:
+        raise CopiaInvalida("ilegivel", f"{type(e).__name__}: {e}")
     try:
         if not zipfile.is_zipfile(caminho):
             raise CopiaInvalida("nao_e_copia")

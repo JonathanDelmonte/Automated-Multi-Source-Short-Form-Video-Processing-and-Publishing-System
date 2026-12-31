@@ -32,7 +32,12 @@ export default function Backup() {
   const intervalo = intervaloDaTela(tela);
   useEffect(() => {
     if (!intervalo) return undefined;
-    const t = setInterval(carregar, intervalo);
+    // Uma aba esquecida não é alguém usando o programa: perguntar daqui seguraria a
+    // atualização sozinha do ajudante, e acordaria o HD do backup a cada minuto. Ao
+    // voltar para a aba, quem pergunta é o `useBackup`.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') carregar();
+    }, intervalo);
     return () => clearInterval(t);
   }, [intervalo, carregar]);
 

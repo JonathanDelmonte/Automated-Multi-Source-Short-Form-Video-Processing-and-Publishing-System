@@ -546,6 +546,17 @@ def test_o_que_nao_e_uma_copia_nossa_e_recusado(tmp_path):
     assert _codigo(tmp_path / "nao-existe.zip") == "nao_achei"
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/mem"), reason="so ha no Linux")
+def test_o_arquivo_que_nao_da_para_ler_nao_e_chamado_de_outra_coisa(tmp_path):
+    """A copia numa pasta de nuvem que ainda nao baixou. Quem ouvisse "nao e uma copia
+    do programa" num computador novo desistiria da unica que tem."""
+    da_nuvem = tmp_path / "virtu-clips.zip"
+    da_nuvem.symlink_to("/proc/self/mem")       # existe, abre, e ler da erro de verdade
+    with pytest.raises(OSError):
+        da_nuvem.read_bytes()
+    assert _codigo(da_nuvem) == "ilegivel"
+
+
 def test_copia_de_programa_mais_novo_e_recusada(tmp_path):
     """O banco dela pode ter regras que este motor nao conhece."""
     c = _zip(tmp_path / "a.zip", [], {"versao": "700"})

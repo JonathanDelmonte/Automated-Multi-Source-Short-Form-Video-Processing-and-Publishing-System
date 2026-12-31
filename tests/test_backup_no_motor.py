@@ -1247,6 +1247,31 @@ class TestSegundoLugar:
         assert corre(_t) == ["demorou"] * 3
         assert len(chamadas) == 1, "uma pergunta de cada vez: cada uma prende uma thread"
 
+    def test_a_tela_nao_pergunta_ao_disco_no_fio_do_motor(self, nuvem, monkeypatch):
+        """Com uma pasta de rede desligada, um `stat` leva meio minuto. No fio do laco
+        de eventos, o motor inteiro pararia a cada pergunta do painel."""
+        _escolher(nuvem)
+        do_laco, perguntou = [], []
+
+        def _mesmo_disco(*_):
+            perguntou.append(threading.get_ident())
+            return True
+        monkeypatch.setattr(copias_fora, "mesmo_disco", _mesmo_disco)
+
+        async def _t():
+            do_laco.append(threading.get_ident())
+            return (await app_module._backup_para_a_tela())["lugar"]
+        assert corre(_t)["mesmo_disco"] is True
+        assert perguntou and not set(perguntou) & set(do_laco)
+
+        # A que nao responde: nem pergunta.
+        perguntou.clear()
+        monkeypatch.setattr(app_module, "PRAZO_DO_LUGAR_S", 0.05)
+        monkeypatch.setattr(copias_fora, "situacao", lambda raiz: time.sleep(0.4) or "ok")
+        lugar = corre(_t)
+        assert lugar["situacao"] == "demorou" and lugar["mesmo_disco"] is False
+        assert perguntou == []
+
     @pytest.mark.parametrize("fora,espera", [
         ({}, True),
         ({"mostrar": "outra", "quando": 0, "situacao": "ok"}, True),

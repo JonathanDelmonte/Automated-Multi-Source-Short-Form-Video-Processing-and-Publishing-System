@@ -1983,7 +1983,10 @@ corte de sair duas vezes. Se você se arrepender, o botão **desfazer** está al
 
 **Num computador novo** (ou depois de formatar):
 
-1. Instale o Virtu Clips e escolha **a mesma pasta** de antes.
+1. Instale o Virtu Clips e escolha **a mesma pasta** de antes. Se ela é do OneDrive,
+   espere os arquivos baixarem: no Explorador de Arquivos, botão direito em
+   `Virtu Clips` → **Sempre manter neste dispositivo**. Num computador novo ele
+   mostra os arquivos antes de trazê-los.
 2. Em Configurações → backup, na parte **trazer de volta**, aparece a instalação
    antiga: **voltar para a última**.
 3. Feche o programa no computador antigo, se ele ainda estiver em uso: os dois
@@ -2064,6 +2067,7 @@ usar o Google Drive no lugar do OneDrive, diga qual foi.
 | O `backup.bat` recusa o HD externo | com o disco desligado, o Docker não abriria o programa | a pasta de uma nuvem ou outro disco de dentro; o HD externo funciona no ajudante (Passo 21) |
 | "Os posts e a automação estão parados" em toda tela | uma cópia voltou, e falta conferir a lista | Configurações → backup → **terminar e voltar a postar** (Passo 21) |
 | O backup diz que a pasta não estava lá quando o programa abriu | a pasta mudou de nome ou de lugar | se voltou, `atalhos\subir.bat`; se mudou, `atalhos\backup.bat` |
+| Voltar para uma cópia (ou trazer projetos) diz "Não consegui ler o arquivo" | ele ainda está só na nuvem, com o OneDrive fechado ou sem internet | botão direito em `Virtu Clips` → "Sempre manter neste dispositivo", esperar baixar e tentar de novo (Passo 21) |
 | `reconstruir.bat` para em `No matching distribution found for mediapipe==0.10.14` | a pasta do projeto é de antes de 6-dez-2026, e o Google apagou essa versão do PyPI | `atualizar.bat` primeiro (ele traz a 0.10.21), depois o `reconstruir.bat` |
 
 ---

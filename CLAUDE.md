@@ -1247,7 +1247,7 @@ portrait clip cannot reproduce the shrink either.
 | POST | `/api/publicar` | Publica cortes de um projeto numa conta, ou no canal inteiro (um galho por conta) |
 | GET | `/api/publicacoes` | A fila: o que subiu e o que espera a mão |
 | POST | `/api/publicacoes/{id}/publicado` | "Já publiquei", com o link do post |
-| POST | `/api/publicacoes/{id}/tentar` | A que falhou volta para a fila (7.6); pular e o DELETE |
+| POST | `/api/publicacoes/{id}/tentar` | A que falhou, ou a que foi tirada, volta para a fila; tirar (e pular) e o DELETE |
 | GET | `/api/publicacoes/pacote` | O ZIP do dia: cortes + legendas prontas (o video longo so no do YouTube) |
 | GET/POST | `/api/agenda`, `/api/agendar` | A agenda em vigor (`?canal=` a de um canal), e agendar um projeto numa conta ou no canal |
 | GET/POST | `/api/metricas`, `/api/metricas/coletar` | As leituras coletadas (as três plataformas), e "medir agora" |
@@ -2968,8 +2968,11 @@ do codigo que ela mudou.
 - **Presa subindo vira falhou** (`publish_queue.destravar_presas`, 30 min): so a
   `publishing` que nenhum envio deste processo carrega (`EM_VOO`). Sem isso, um
   PC desligado no meio do envio deixaria a serie daquela conta parada para
-  sempre. **Tentar de novo** (`POST /api/publicacoes/{id}/tentar`) so aceita
-  `failed`; **pular** e o DELETE de sempre.
+  sempre. **Tentar de novo** (`POST /api/publicacoes/{id}/tentar`) aceita
+  `failed`, com a hora de agora, e desde a 7.12 o `cancelled` ("pôr de volta na fila"):
+  na proxima janela livre da conta, ou agora se for parte de serie. **Pular** (e tirar
+  da fila) e o DELETE de sempre, e so esse botao desfaz: agendar o projeto de novo, ou a
+  automacao, nunca traz de volta o que a pessoa tirou.
 - **"Agendar quando ficar pronta"** (`app._serie_depois_do_job`, no
   `run_job_wrapper`): so com canal, sem caixa de aprovacao (pedir a serie ja e a
   aprovacao), uma vez so (`agendada_em` no `serie.json`). O painel nao oferece
@@ -3519,8 +3522,8 @@ autor, que ainda nao chegou):
 - **Os fatos nao voltam no tempo, as escolhas voltam** (`copias_fatos.conciliar`): do
   banco de agora vao para o que volta os posts que foram ao ar (com link, medidas e
   playlist), os projetos, o que a automacao usou, as recusas e a senha. **Um post e
-  "o corte N do projeto X na conta @y", nunca o id**: cancelar e agendar de novo da
-  outro id, e casado por id o corte sairia duas vezes. Tabela nova que guarde um FATO
+  "o corte N do projeto X na conta @y", nunca o id**: refazer a conta ou agendar outra
+  vez depois de uma volta da outro id, e casado por id o corte sairia duas vezes. Tabela nova que guarde um FATO
   (algo que ja aconteceu no mundo) precisa entrar ali; a que guarda escolha, nao -- e
   um teste falha enquanto a tabela nova nao disser qual das duas ela e. **A agenda que
   volta ja tem de sair dali sem repeticao** (`_nao_repetir`: o corte que mudou de conta

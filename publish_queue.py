@@ -265,6 +265,16 @@ async def _repetido_na_plataforma(t, clip_row, account_row) -> Optional[str]:
     return f"{achada[0]}/{achada[1]}"
 
 
+def _recusa_da_mesma_conta(linha, account_row, como: str) -> FilaError:
+    """O corte ja tem publicacao nesta conta. A que a pessoa tirou da fila nao volta
+    sozinha -- nem quando ela agenda o projeto inteiro de novo: quem tirou, tirou."""
+    conta = f"{account_row.platform}/{account_row.handle}"
+    if linha.status == "cancelled":
+        return FilaError(f"este corte foi tirado da fila de {conta}; para ele voltar, "
+                         "use “pôr de volta na fila”, na Agenda")
+    return FilaError(f"este corte {como} para {conta} (status: {linha.status})")
+
+
 def _recusa_de_repetido(outra: str) -> FilaError:
     return FilaError(
         f"este corte ja foi para {outra}: o mesmo corte nao vai duas vezes na "
@@ -314,10 +324,7 @@ async def publicar(clip_row, account_row, caminho_do_arquivo: str,
             db_models.Publication.clip_id == clip_row.id,
             db_models.Publication.account_id == account_row.id)
         if repetida:
-            anterior = repetida[0]
-            raise FilaError(
-                f"este corte ja foi para {account_row.platform}/"
-                f"{account_row.handle} (status: {anterior.status})")
+            raise _recusa_da_mesma_conta(repetida[0], account_row, "ja foi")
         outra = await _repetido_na_plataforma(t, clip_row, account_row)
         if outra:
             raise _recusa_de_repetido(outra)
@@ -389,9 +396,7 @@ async def agendar(clip_row, account_row, quando) -> dict:
             db_models.Publication.clip_id == clip_row.id,
             db_models.Publication.account_id == account_row.id)
         if repetida:
-            raise FilaError(
-                f"este corte ja esta na fila para {account_row.platform}/"
-                f"{account_row.handle} (status: {repetida[0].status})")
+            raise _recusa_da_mesma_conta(repetida[0], account_row, "ja esta na fila")
         outra = await _repetido_na_plataforma(t, clip_row, account_row)
         if outra:
             raise _recusa_de_repetido(outra)
@@ -688,27 +693,46 @@ async def destravar_presas(agora: datetime) -> list:
     return presas
 
 
-async def tentar_de_novo(pub_id: str, agora: datetime) -> Optional[dict]:
-    """"Tentar de novo" uma publicacao que falhou (7.6): ela volta para a fila
-    com a hora de agora, e o agendador a leva na proxima volta -- pela trava de
-    sempre, e, numa serie, na ordem das partes. None quando nao existe.
+async def conta_da_tirada(pub_id: str) -> Optional[str]:
+    """A conta de um corte que a pessoa tirou da fila, e que volta como quem agenda:
+    na proxima janela livre dela. None para o resto, que volta com a hora de agora --
+    o que falhou ja tinha a vez dele, e a parte de uma serie segura as seguintes."""
+    async with db.tenant() as t:
+        linha = await t.get(db_models.Publication, pub_id)
+        if linha is None or linha.status != "cancelled":
+            return None
+        parte = await t.all(db_models.SeriesPart,
+                            db_models.SeriesPart.clip_id == linha.clip_id)
+        return None if parte else linha.account_id
 
-    Ate aqui uma publicacao que falhava nao tinha volta: a unicidade (corte,
-    conta) recusava agendar de novo, e numa serie isso era um buraco para
-    sempre. A decisao e da pessoa, e nao automatica, pelo mesmo motivo de
-    `destravar_presas`: o envio pode ter chegado a plataforma.
+
+async def tentar_de_novo(pub_id: str, quando: datetime) -> Optional[dict]:
+    """O que falhou (7.6), ou o que a pessoa tirou da fila (7.12), volta para ela
+    na hora `quando`, e o agendador a leva pela trava de sempre -- e, numa serie,
+    na ordem das partes. None quando nao existe.
+
+    Sem isto nao havia volta: a unicidade (corte, conta) recusa agendar de novo,
+    e numa serie isso era um buraco para sempre. A decisao e da pessoa, e nao
+    automatica, pelo mesmo motivo de `destravar_presas`: o envio pode ter chegado
+    a plataforma.
     """
     async with db.tenant() as t:
         linha = await t.get(db_models.Publication, pub_id)
         if linha is None:
             return None
-        if linha.status != "failed":
-            raise FilaError("so uma publicacao que falhou pode ser tentada de novo")
+        if linha.status not in ("failed", "cancelled"):
+            raise FilaError("só volta para a fila o que falhou ou foi tirado dela")
+        # Enquanto estava fora da fila, o corte pode ter ido para outra conta.
+        outra = await _repetido_na_plataforma(
+            t, await t.get(db_models.Clip, linha.clip_id),
+            await t.get(db_models.Account, linha.account_id))
+        if outra:
+            raise _recusa_de_repetido(outra)
         linha.status = "scheduled"
-        linha.scheduled_at = _utc(agora)
+        linha.scheduled_at = _utc(quando)
         await t.commit()
         return {"id": linha.id, "status": "scheduled",
-                "scheduled_at": _utc(agora).isoformat()}
+                "scheduled_at": _utc(quando).isoformat()}
 
 
 async def linhas_das_series(pendentes: list) -> list:

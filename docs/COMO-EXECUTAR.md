@@ -1979,7 +1979,9 @@ a senha. O programa reinicia em menos de um minuto.
 posts e a automação estão parados", e em Configurações → backup, a lista dos posts
 daquela agenda cuja hora já passou. Para cada um, **já saiu**, **não saiu** ou
 **tirar da agenda**; no fim, **terminar e voltar a postar**. É o que impede o mesmo
-corte de sair duas vezes. Se você se arrepender, o botão **desfazer** está ali.
+corte de sair duas vezes. Se você se arrepender, o botão **desfazer** está ali. Na
+dúvida sobre um post, tire-o da agenda: ele continua na **Agenda**, como cancelado, e
+o botão **pôr de volta na fila** o traz de volta depois de você conferir.
 
 **Num computador novo** (ou depois de formatar):
 

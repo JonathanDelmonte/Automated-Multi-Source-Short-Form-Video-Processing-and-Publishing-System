@@ -7870,6 +7870,17 @@ async def uso_e_limites():
     return await asyncio.to_thread(_uso_para_a_tela, db.tenant_atual(), agora)
 
 
+def _horarios_livres(quantos: int, agenda: Optional[scheduler.AgendaDaConta],
+                     ocupados: list) -> list:
+    """Os proximos `quantos` horarios livres de uma conta, no fuso de quem usa."""
+    fuso_do_tenant = fuso_de_quem_usa.tz_do_tenant(db.tenant_atual())
+    agenda = agenda or scheduler.AgendaDaConta(teto=_teto_do_agendador(), fuso=fuso_do_tenant)
+    return scheduler.proximos_horarios(
+        quantos, datetime.now(agenda.fuso or fuso_do_tenant),
+        horas=agenda.horas, teto_por_dia=agenda.teto or _teto_do_agendador(),
+        ocupados=ocupados)
+
+
 async def _agendar_itens(job_id: str, escolhidos: list, contas: list) -> tuple:
     """Agenda os cortes `escolhidos` de um job em cada conta, nas janelas do
     canal dela e no fuso de quem usa. Devolve `(resultados, agendas)`.
@@ -7885,7 +7896,6 @@ async def _agendar_itens(job_id: str, escolhidos: list, contas: list) -> tuple:
         tenant_id=db.tenant_atual())
     # As janelas e o teto do canal de cada conta, no fuso de quem usa (7.5).
     agendas = await _agendas_das_contas([c.id for c in contas], db.tenant_atual())
-    fuso_do_tenant = fuso_de_quem_usa.tz_do_tenant(db.tenant_atual())
 
     resultados = []
     # O corte que nao renderizou nao entra na agenda (7.6): numa serie, e o
@@ -7899,8 +7909,6 @@ async def _agendar_itens(job_id: str, escolhidos: list, contas: list) -> tuple:
                                "detail": "este corte nao tem arquivo na pasta "
                                          "(ele nao renderizou)"})
     for conta in contas:
-        agenda = agendas.get(conta.id) or scheduler.AgendaDaConta(
-            teto=_teto_do_agendador(), fuso=fuso_do_tenant)
         # O video longo (7.8) nao entra na agenda do TikTok e do Instagram.
         da_conta = []
         for item in escolhidos:
@@ -7912,10 +7920,8 @@ async def _agendar_itens(job_id: str, escolhidos: list, contas: list) -> tuple:
                 da_conta.append(item)
         # Horario proprio por conta: o jitter e sorteado de novo para cada
         # galho, e o YouTube e o TikTok do mesmo corte nao saem no mesmo minuto.
-        horarios = scheduler.proximos_horarios(
-            len(da_conta), datetime.now(agenda.fuso or fuso_do_tenant),
-            horas=agenda.horas, teto_por_dia=agenda.teto or _teto_do_agendador(),
-            ocupados=ocupados.get(conta.id, []))
+        horarios = _horarios_livres(len(da_conta), agendas.get(conta.id),
+                                    ocupados.get(conta.id, []))
         for item, quando in zip(da_conta, horarios):
             base = {"clip_index": item.clip.index, **_da_conta(conta)}
             corte = await job_registry.clipe_do_job(job_id, item.clip.index)
@@ -12227,9 +12233,19 @@ async def marcar_publicado(pub_id: str, req: Optional[PublicadoIn] = None,
 async def tentar_publicacao_de_novo(pub_id: str):
     """"Tentar de novo" uma publicacao que falhou (7.6): volta para a fila com a
     hora de agora, e o agendador a leva na proxima volta, pela trava de sempre
-    -- e, numa serie, na ordem das partes. O "pular" e o DELETE ao lado."""
+    -- e, numa serie, na ordem das partes. O "pular" e o DELETE ao lado.
+
+    O que a pessoa tirou da fila tambem volta por aqui (7.12), na proxima janela
+    livre da conta: quem o tirou pode ter so ficado na duvida, conferindo uma copia."""
+    agora = datetime.now(timezone.utc)
     try:
-        feito = await publish_queue.tentar_de_novo(pub_id, datetime.now(timezone.utc))
+        quando, conta = agora, await publish_queue.conta_da_tirada(pub_id)
+        if conta:
+            tenant = db.tenant_atual()
+            ocupados = await publish_queue.ocupados_das_contas([conta], agora, tenant_id=tenant)
+            agendas = await _agendas_das_contas([conta], tenant)
+            [quando] = _horarios_livres(1, agendas.get(conta), ocupados.get(conta, []))
+        feito = await publish_queue.tentar_de_novo(pub_id, scheduler.para_utc(quando))
     except publish_queue.FilaError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

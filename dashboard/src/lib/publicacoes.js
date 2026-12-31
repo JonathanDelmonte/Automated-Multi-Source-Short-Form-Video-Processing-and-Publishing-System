@@ -40,6 +40,22 @@ export function estadoDoGalho(p) {
   }
 }
 
+// O que a tela diz depois do "tentar de novo" e do "pôr de volta na fila". O que a
+// pessoa tirou da fila volta na próxima janela livre da conta; o que falhou, e a parte
+// de uma série (as seguintes esperam por ela), saem na próxima volta do agendador.
+export function avisoDaVolta(p, volta) {
+  return p.status === 'cancelled' && !p.serie
+    ? `Voltou para a fila: ${quando(volta?.scheduled_at)}.`
+    : 'Voltou para a fila: sai na próxima volta do agendador, em até um minuto, pela trava de sempre.';
+}
+
+// O programa de antes da 7.6 não tem a rota, e o de antes da 7.12 só a aceita para o
+// que falhou. O site é publicado antes de o programa de quem usa ser atualizado.
+export function motorSemAVolta(p, status, detalhe) {
+  return status === 404 || status === 405
+    || (p.status === 'cancelled' && status === 400 && /^so uma publicacao que falhou/.test(detalhe || ''));
+}
+
 function posicaoDaPlataforma(p) {
   const i = ORDEM_DAS_PLATAFORMAS.indexOf(p?.account?.platform);
   return i < 0 ? ORDEM_DAS_PLATAFORMAS.length : i;

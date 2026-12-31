@@ -1298,6 +1298,10 @@ baixar. Uma segunda releitura achou seis, e três deles podiam postar repetido:
 - um projeto que parou de ir no meio sumia da lista de trazer. Agora volta com o que
   chegou, e a tela diz que está incompleto.
 
+E um defeito antigo, da fila, que a conferência deixaria mais comum: o que se tirava da
+agenda não tinha volta, e agendar de novo dizia "já está na fila". Agora o post
+cancelado tem **pôr de volta na fila**, na próxima janela livre da conta.
+
 **O que falta ver no PC do autor**: a pasta do OneDrive (ou do Google
 Drive) chegando ao Docker — não achei documentação que garanta, e há relatos de
 montagem que falha calada; é por isso que o atalho confere de dentro — e uma volta

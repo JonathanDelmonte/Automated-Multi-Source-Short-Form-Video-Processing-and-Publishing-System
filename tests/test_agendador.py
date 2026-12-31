@@ -263,6 +263,56 @@ class TestAgendarPelaApi:
         assert segundo["ok"] is False
         assert "ja esta na fila" in segundo["detail"]
 
+    def test_o_que_saiu_da_fila_volta_na_proxima_janela_livre(self, ambiente):
+        """Tirar da fila nao tinha volta: a unicidade (corte, conta) recusava agendar
+        de novo, e quem tirou por engano (ou na duvida, conferindo uma copia) ficava
+        sem caminho nenhum."""
+        job_id = _projeto(ambiente, 3)
+        conta = _chama("POST", "/api/contas",
+                       {"platform": "youtube", "handle": "canal"}).json()
+        corpo = {"job_id": job_id, "account_id": conta["id"]}
+        _chama("POST", "/api/agendar", corpo)
+
+        def fila():
+            return {p["id"]: p for p in _chama("GET", "/api/publicacoes").json()["publicacoes"]}
+        antes = fila()
+        primeiro = min(antes.values(), key=lambda p: p["scheduled_at"])["id"]
+        assert _chama("DELETE", f"/api/publicacoes/{primeiro}").status_code == 200
+        # Agendar o projeto de novo nao o traz: quem tirou, tirou. Mas diz como.
+        recusa = [r["detail"] for r in _chama("POST", "/api/agendar", corpo).json()["resultados"]
+                  if "tirado da fila" in r["detail"]]
+        assert len(recusa) == 1 and "pôr de volta na fila" in recusa[0]
+        recusa = [r["detail"] for r in _chama("POST", "/api/publicar", corpo).json()["resultados"]]
+        assert sum("pôr de volta na fila" in d for d in recusa) == 1
+
+        r = _chama("POST", f"/api/publicacoes/{primeiro}/tentar")
+        assert r.status_code == 200, r.text
+        depois = fila()
+        assert set(depois) == set(antes) and depois[primeiro]["status"] == "scheduled"
+        assert depois[primeiro]["scheduled_at"] == r.json()["scheduled_at"]
+        volta = datetime.fromisoformat(r.json()["scheduled_at"])
+        assert volta > datetime.now(timezone.utc)
+        for pid, p in depois.items():
+            if pid != primeiro:
+                assert p["scheduled_at"] == antes[pid]["scheduled_at"], "as outras nao mudam"
+                assert (abs(datetime.fromisoformat(p["scheduled_at"]) - volta)
+                        >= scheduler.espacamento_minimo())
+
+    @pytest.mark.parametrize("desfecho", ["cancelled", "failed"])
+    def test_o_corte_que_foi_para_outra_conta_da_plataforma_nao_volta(self, ambiente, desfecho):
+        job_id = _projeto(ambiente, 1)
+        contas = [_chama("POST", "/api/contas", {"platform": "youtube", "handle": h}).json()["id"]
+                  for h in ("canal", "outro")]
+        _chama("POST", "/api/agendar", {"job_id": job_id, "account_id": contas[0]})
+        [pub] = _chama("GET", "/api/publicacoes").json()["publicacoes"]
+        asyncio.run(publish_queue._fechar(pub["id"], status=desfecho))
+        assert _chama("POST", "/api/agendar",
+                      {"job_id": job_id, "account_id": contas[1]}).json()["agendados"] == 1
+        r = _chama("POST", f"/api/publicacoes/{pub['id']}/tentar")
+        assert r.status_code == 400 and "mesma plataforma" in r.json()["detail"]
+        assert sorted(p["status"] for p in _chama("GET", "/api/publicacoes").json()["publicacoes"]) \
+            == sorted([desfecho, "scheduled"])
+
     def test_job_e_conta_inexistentes(self, ambiente):
         job_id = _projeto(ambiente, 1)
         conta = _chama("POST", "/api/contas",

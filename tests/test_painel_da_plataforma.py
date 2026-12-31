@@ -201,6 +201,41 @@ def test_o_estado_de_cada_galho_em_palavras(pub, comeco):
     assert _publicacoes(f"p.estadoDoGalho({json.dumps(pub)}).texto").startswith(comeco)
 
 
+@precisa_node
+@pytest.mark.parametrize("pub, com_hora", [
+    # O que a pessoa tirou volta com hora marcada; o que falhou e a parte de uma
+    # serie saem ja, porque ja era a vez deles.
+    ({"status": "cancelled"}, True),
+    ({"status": "failed"}, False),
+    ({"status": "cancelled", "serie": {"parte": 2}}, False),
+])
+def test_o_que_a_tela_diz_quando_o_post_volta_para_a_fila(pub, com_hora):
+    hora = "2026-09-27T14:07:00+00:00"
+    texto, marcada = _publicacoes(f"[p.avisoDaVolta({json.dumps(pub)}, "
+                                  f"{{scheduled_at: {json.dumps(hora)}}}), "
+                                  f"p.quando({json.dumps(hora)})]")
+    assert texto.startswith("Voltou para a fila: ")
+    assert (marcada in texto, "na próxima volta" in texto) == (com_hora, not com_hora)
+
+
+@precisa_node
+@pytest.mark.parametrize("pub, status, detalhe, antigo", [
+    ({"status": "failed"}, 404, "Not Found", True),
+    ({"status": "cancelled"}, 400, "so uma publicacao que falhou pode ser tentada de novo", True),
+    ({"status": "cancelled"}, 400, "este corte ja foi para youtube/outro", False),
+    ({"status": "cancelled"}, 200, None, False),
+])
+def test_o_programa_antigo_manda_atualizar(pub, status, detalhe, antigo):
+    assert _publicacoes(
+        f"p.motorSemAVolta({json.dumps(pub)}, {status}, {json.dumps(detalhe)})") is antigo
+
+
+def test_o_botao_que_o_motor_manda_usar_existe():
+    """A recusa de agendar de novo diz o nome dele (`publish_queue`)."""
+    assert "“pôr de volta na fila”" in (RAIZ / "publish_queue.py").read_text(encoding="utf-8")
+    assert "                pôr de volta na fila\n" in _fonte("components", "FilaDePublicacoes.jsx")
+
+
 def test_o_ja_publiquei_manda_o_link_como_json():
     fila = _fonte("components", "FilaDePublicacoes.jsx")
     assert "`/api/publicacoes/${publicacao.id}/publicado`" in fila

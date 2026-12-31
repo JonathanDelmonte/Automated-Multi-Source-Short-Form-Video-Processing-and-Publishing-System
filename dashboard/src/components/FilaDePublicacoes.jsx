@@ -6,7 +6,7 @@ import { usePainel } from '../lib/painel';
 import IconePlataforma from './ui/IconePlataforma';
 import AvatarDoCanal from './ui/AvatarDoCanal';
 import { PLATAFORMAS } from '../lib/plataformas';
-import { agruparNaFila, estadoDoGalho } from '../lib/publicacoes';
+import { agruparNaFila, avisoDaVolta, estadoDoGalho, motorSemAVolta } from '../lib/publicacoes';
 import { situacaoDaExecucao } from '../lib/frota.js';
 
 // A fila de publicações, por corte (etapa 7.3): cada corte com os galhos dele,
@@ -19,7 +19,8 @@ import { situacaoDaExecucao } from '../lib/frota.js';
 // sem link oferece "adicionar link").
 //
 // A que falhou tem "tentar de novo" (7.6): volta para a fila e sai na próxima
-// volta do agendador. Numa série, a lixeira é "pular esta parte" -- as
+// volta do agendador. A que alguém tirou tem "pôr de volta na fila" (7.12): agendar
+// o projeto de novo não a traz. Numa série, a lixeira é "pular esta parte" -- as
 // seguintes, paradas atrás dela, voltam a andar na ordem.
 //
 // Uma série é um item só (`agruparNaFila`): uma linha por conta com a
@@ -126,13 +127,13 @@ export default function FilaDePublicacoes({ publicacoes, ocupado, aoMudar, vazio
     setAviso(null);
     try {
       const res = await apiFetch(`/api/publicacoes/${p.id}/tentar`, { method: 'POST' });
-      if (res.status === 404 || res.status === 405) {
-        // O programa de antes da 7.6 não tem a rota.
-        setAviso('Para tentar de novo, atualize o programa deste computador. O aviso no topo do site tem o botão.');
+      const data = await res.json().catch(() => ({}));
+      if (motorSemAVolta(p, res.status, data.detail)) {
+        setAviso('Para ele voltar para a fila, atualize o programa deste computador. O aviso no topo do site tem o botão.');
       } else if (!res.ok) {
-        setAviso((await res.json().catch(() => ({}))).detail || 'Não deu para tentar de novo.');
+        setAviso(data.detail || 'Não deu para pôr de volta na fila.');
       } else {
-        setAviso('Voltou para a fila: sai na próxima volta do agendador, em até um minuto, pela trava de sempre.');
+        setAviso(avisoDaVolta(p, data));
         await aoMudar();
       }
     } catch {
@@ -205,7 +206,14 @@ export default function FilaDePublicacoes({ publicacoes, ocupado, aoMudar, vazio
                 {tentando === p.id ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
               </button>
             )}
-            {p.status !== 'published' && (
+            {p.status === 'cancelled' && (
+              <button type="button" className="text-xs text-muted hover:text-ink2 inline-flex items-center gap-1"
+                      onClick={() => tentarDeNovo(p)} disabled={ocupado || tentando === p.id} data-por-de-volta>
+                {tentando === p.id ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                pôr de volta na fila
+              </button>
+            )}
+            {p.status !== 'published' && p.status !== 'cancelled' && (
               <button type="button" className="text-muted hover:text-danger"
                       title={p.serie ? 'pular esta parte (a série segue sem ela)' : 'tirar da fila'}
                       onClick={() => tirar(p)} disabled={ocupado || tirando === p.id}>

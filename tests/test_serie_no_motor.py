@@ -371,6 +371,18 @@ class TestOrdem:
         _andar_ate(entregues_depois, lambda e: sum(len(v) for v in e.values()) == 4)
         assert entregues_depois[conta] == [3, 4, 5, 6]
 
+    def test_a_parte_pulada_volta_no_lugar_dela(self, ambiente):
+        """Pular por engano: ela volta antes das seguintes, e nao no fim da agenda."""
+        canal, job_id = _serie_agendada(ambiente)
+        entregues = {}
+        _andar_ate(entregues, lambda e: sum(len(v) for v in e.values()) == 1)
+        [conta] = list(_publicacoes())
+        pid2 = _publicacoes()[conta][1][3]
+        assert _chama("DELETE", f"/api/publicacoes/{pid2}").status_code == 200
+        assert _chama("POST", f"/api/publicacoes/{pid2}/tentar").status_code == 200
+        _andar_ate(entregues, lambda e: sum(len(v) for v in e.values()) == 6)
+        assert entregues[conta] == [1, 2, 3, 4, 5, 6]
+
     def test_cada_conta_anda_no_seu_passo(self, ambiente):
         canal, job_id = _serie_agendada(ambiente, plataformas=("youtube", "tiktok"))
         contas = {c["platform"]: c["id"] for c in canal["contas"]}
